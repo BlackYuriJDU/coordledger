@@ -457,3 +457,9 @@ def test_shared_overlap_fails_closed_on_unreadable_other_window() -> None:
     res = run_gate(other_ops=[_other_shared_op(planned={"utc": "not a time", "window_s": 60})])
     assert not res["ok"]
     assert res["checks"]["no_shared_overlap"] is False
+
+
+def test_ack_operation_id_needs_a_calendar_date() -> None:
+    for day in ("99999999", "20230229", "20260431", "00000101"):
+        assert validate_ack(ack_ok(f"agent-b-{day}-demo"))
+    assert not validate_ack(ack_ok("agent-b-20240229-demo"))
