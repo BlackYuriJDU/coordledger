@@ -54,7 +54,7 @@ DEFAULT_MAX_SYNC_AGE_S = 1800
 MAX_WINDOW_S = 86400
 
 PARTICIPANT_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,63}\Z")
-ID_RE = re.compile(r"\A[a-z0-9][a-z0-9-]{1,31}-(?P<day>[0-9]{8})-[a-z0-9][a-z0-9-]{1,40}\Z")
+ID_RE = re.compile(r"\A[a-z0-9][a-z0-9-]{1,31}-[0-9]{8}-[a-z0-9][a-z0-9-]{1,40}\Z")
 COMMIT_RE = re.compile(r"\A(?:[0-9a-f]{7,40}|n/a)\Z")
 PLAN_DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 HEX_COMMIT_RE = re.compile(r"\A[0-9a-f]{7,40}\Z")
@@ -239,15 +239,20 @@ def _local_datetime(value: str, zone: ZoneInfo) -> datetime:
 
 def valid_operation_id(value: str) -> bool:
     """Check the operation ID shape and its UTC calendar date."""
-    match = ID_RE.fullmatch(value)
-    if not match:
+    if not ID_RE.fullmatch(value):
         return False
-    day = match["day"]
-    try:
-        datetime(int(day[:4]), int(day[4:6]), int(day[6:]))
-    except ValueError:
-        return False
-    return True
+    # Both the prefix and the slug may themselves contain date-like tokens.
+    # Try each split that leaves a legal prefix and slug, including adjacent dates.
+    for match in re.finditer(r"-([0-9]{8})(?=-[a-z0-9][a-z0-9-]{1,40}\Z)", value):
+        if not 2 <= match.start() <= 32:
+            continue
+        day = match[1]
+        try:
+            datetime(int(day[:4]), int(day[4:6]), int(day[6:]))
+        except ValueError:
+            continue
+        return True
+    return False
 
 
 def _validate_local_time(planned: dict[str, Any], errs: list[str]) -> None:
