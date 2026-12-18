@@ -1,5 +1,13 @@
 # coordledger changelog
 
+## 0.2.1 (2026-12-18)
+
+Documentation and test release. The code is the same as in 0.2.0.
+
+- New tests cover the error cases and ignore rules of `gate.load_acks`, and the refusal and not-found paths of `gate.load_operation`.
+- The README links to open good first issues and help wanted issues. CONTRIBUTING.md and GOVERNANCE.md describe how contributions are recognized: releases credit every pull request author through GitHub's generated release notes, and CONTRIBUTORS.md lists contributors.
+- A weekly Dependabot check keeps the GitHub Actions in the workflows up to date.
+
 ## 0.2.0 (2026-12-18)
 
 - Security (GHSA-87r7-pjw4-9fg8, low): an explicit `--config` that allows operation kinds or lists participants that the ledger's own config does not is now refused, like any other change that could relax the gate. Before, `start --config` could start an operation of a kind the ledger forbids, or one whose required acknowledgment came from a participant the ledger does not know.
