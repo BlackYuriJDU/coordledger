@@ -49,6 +49,12 @@ twine check --strict dist/*
 - [ ] Documentation (`README.md`, `docs/PROTOCOL.md`, `docs/DESIGN.md`) is updated if CLI flags,
       config options, or schema fields changed.
 
+## Recognition
+
+Every merged pull request is credited in [CONTRIBUTORS.md](CONTRIBUTORS.md) and
+in the release notes, and issue reports, reviews and discussion count as
+contributions too. [GOVERNANCE.md](GOVERNANCE.md#recognition) has the details.
+
 ## Code of Conduct
 
 Everyone who takes part in this project is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
