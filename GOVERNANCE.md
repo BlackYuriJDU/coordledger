@@ -59,7 +59,8 @@ so leave those out.
 Only the maintainer publishes releases. A release goes like this:
 
 1. A pull request sets the new version and moves the `Unreleased` entries in
-   [CHANGELOG.md](CHANGELOG.md) under that version.
+   [CHANGELOG.md](CHANGELOG.md) under that version, and refreshes
+   [CONTRIBUTORS.md](CONTRIBUTORS.md).
 2. It is merged once CI passes.
 3. The maintainer pushes a `vX.Y.Z` tag. The `Release` workflow
    (`.github/workflows/release.yml`) lints, tests and builds the package, then
@@ -68,6 +69,24 @@ Only the maintainer publishes releases. A release goes like this:
 4. The maintainer publishes a GitHub release for the tag with GitHub's
    generated release notes, which name the author of every pull request merged
    since the last release and list first-time contributors.
+
+## Recognition
+
+Every contribution counts, not only code: bug reports, reviews, tests,
+documentation and helpful discussion.
+
+- [CONTRIBUTORS.md](CONTRIBUTORS.md) lists everyone whose pull request has been
+  merged, and everyone who has reported an issue or reviewed a pull request,
+  with links to their work. It is generated from the repository's public
+  history and refreshed before each release.
+- Release notes name the author of every pull request in that release.
+- Contributors who come back regularly may be invited to review related pull
+  requests or to give early feedback on proposals. Repository permissions
+  (such as triage or write access) are granted only by the maintainer, case by
+  case, and are never automatic.
+- Recognition uses only public GitHub usernames and links. To be left out of
+  CONTRIBUTORS.md, or listed differently, open an issue or say so in a pull
+  request.
 
 ## Security
 
