@@ -58,15 +58,17 @@ so leave those out.
 
 Only the maintainer publishes releases. A release goes like this:
 
-1. A pull request sets the new version and moves the `Unreleased` entries in
-   [CHANGELOG.md](CHANGELOG.md) under that version, and refreshes
-   [CONTRIBUTORS.md](CONTRIBUTORS.md).
-2. It is merged once CI passes.
-3. The maintainer pushes a `vX.Y.Z` tag. The `Release` workflow
+1. The maintainer adds the "Changelog line" of every pull request merged
+   since the last tag (listed by `git log --merges --first-parent <last tag>..HEAD`)
+   under `Unreleased` in [CHANGELOG.md](CHANGELOG.md).
+2. A pull request sets the new version and moves the `Unreleased` entries
+   under that version, and refreshes [CONTRIBUTORS.md](CONTRIBUTORS.md).
+3. It is merged once CI passes.
+4. The maintainer pushes a `vX.Y.Z` tag. The `Release` workflow
    (`.github/workflows/release.yml`) lints, tests and builds the package, then
    publishes it to PyPI with Trusted Publishing, so no PyPI token is stored in
    this repository.
-4. The maintainer publishes a GitHub release for the tag with GitHub's
+5. The maintainer publishes a GitHub release for the tag with GitHub's
    generated release notes, which name the author of every pull request merged
    since the last release and list first-time contributors.
 
