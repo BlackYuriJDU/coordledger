@@ -1,5 +1,9 @@
 # coordledger changelog
 
+## Unreleased
+
+- Reconcile a timed-out claim push against the exact remote branch before rolling back. If it cannot be verified, refuse execution and retain the local claim with its SHA for operator recovery ([#22](https://github.com/javadzareei/coordledger/issues/22)).
+
 ## 0.2.1 (2026-12-18)
 
 Documentation and test release. The code is the same as in 0.2.0.
