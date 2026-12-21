@@ -165,6 +165,17 @@ def _open_parent_nofollow(ledger_root: Path, rel: str) -> int:
     return fd
 
 
+_UMASK_LOCK = threading.Lock()
+
+
+def _current_umask() -> int:
+    """Return the process umask (``os.umask`` can only be read by setting it)."""
+    with _UMASK_LOCK:
+        mask = os.umask(0o022)
+        os.umask(mask)
+    return mask
+
+
 def _write_text_via_dir_fd(ledger_root: Path, rel: str, payload: str) -> None:
     name = Path(rel).name
     dir_fd = _open_parent_nofollow(ledger_root, rel)
@@ -173,7 +184,7 @@ def _write_text_via_dir_fd(ledger_root: Path, rel: str, payload: str) -> None:
         fd = os.open(
             tmp_name,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            0o600,
+            0o666,  # the kernel applies the process umask, as open() and Git do
             dir_fd=dir_fd,
         )
         try:
@@ -210,6 +221,9 @@ def _write_text_atomic(ledger_root: Path, rel: str, payload: str) -> str:
         return rel
     fd, tmp_name = tempfile.mkstemp(prefix=".coordledger-", suffix=".tmp", dir=str(target.parent))
     try:
+        # mkstemp always creates 0600; give the record the mode a plain open() would.
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o666 & ~_current_umask())
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(payload)
             fh.flush()

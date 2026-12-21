@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -117,3 +118,32 @@ def test_digest_version_validation() -> None:
         "at": START, "plan_digest": digest, "plan_digest_version": 1,
     }
     assert validate_auth(auth) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes and umask are POSIX")
+@pytest.mark.parametrize(
+    "dir_fd_writes",
+    [
+        pytest.param(
+            True,
+            marks=pytest.mark.skipif(not ops_module._DIR_FD_WRITES, reason="needs dir_fd support"),
+            id="dir_fd",
+        ),
+        pytest.param(False, id="mkstemp-fallback"),
+    ],
+)
+@pytest.mark.parametrize(("umask", "expected"), [(0o022, 0o644), (0o077, 0o600)])
+def test_written_files_follow_the_process_umask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dir_fd_writes: bool, umask: int, expected: int
+) -> None:
+    monkeypatch.setattr(ops_module, "_DIR_FD_WRITES", dir_fd_writes)
+    previous = os.umask(umask)
+    try:
+        init_ledger(tmp_path, ["agent-a", "agent-b"])
+        announce(tmp_path)
+    finally:
+        os.umask(previous)
+    written = [tmp_path / "coordledger.toml", *sorted((tmp_path / "ops").rglob("*.json"))]
+    assert len(written) == 2
+    for path in written:
+        assert stat.S_IMODE(path.stat().st_mode) == expected, path.name
