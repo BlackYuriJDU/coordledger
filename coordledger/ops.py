@@ -13,7 +13,6 @@ import json
 import os
 import re
 import stat
-import tempfile
 import threading
 import tomllib
 import weakref
@@ -173,7 +172,7 @@ def _write_text_via_dir_fd(ledger_root: Path, rel: str, payload: str) -> None:
         fd = os.open(
             tmp_name,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            0o600,
+            0o666,
             dir_fd=dir_fd,
         )
         try:
@@ -208,7 +207,9 @@ def _write_text_atomic(ledger_root: Path, rel: str, payload: str) -> str:
         # checks above is refused instead of followed.
         _write_text_via_dir_fd(ledger_root, rel, payload)
         return rel
-    fd, tmp_name = tempfile.mkstemp(prefix=".coordledger-", suffix=".tmp", dir=str(target.parent))
+    tmp_name = target.parent / f".coordledger-{os.urandom(8).hex()}.tmp"
+    tmp_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp_name, tmp_flags, 0o666)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(payload)
