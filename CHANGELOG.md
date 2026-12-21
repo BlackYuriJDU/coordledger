@@ -2,8 +2,16 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-21)
+
+The gate says NO in one more case, and a claim that could not be pushed never touches other work. An operation that overlapped an active one used to pass the gate although `validate` reported it.
+
+- The gate blocks a shared operation while another participant's operation is active in an overlapping window, matching what `validate` reports.
+- `start` never removes another commit when a claim push is refused. If the branch moved during the push, history is left alone and the refusal names the claim commit and how to undo it.
 - Reconcile a timed-out claim push against the exact remote branch before rolling back. If it cannot be verified, refuse execution and retain the local claim with its SHA for operator recovery ([#22](https://github.com/javadzareei/coordledger/issues/22)).
 - New files written by coordledger, including `coordledger.toml` and records, now use the process umask instead of always being 0600: 0644 with umask 022 and 0600 with umask 077.
+- The PyPI page links to the changelog.
+- CI pins every GitHub Action to a commit, checks out without saved credentials, lints the workflows with zizmor and reports test coverage.
 
 ## 0.2.1 (2026-12-18)
 
