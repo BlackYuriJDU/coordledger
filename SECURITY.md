@@ -3,7 +3,19 @@
 ## Scope and security model
 
 `coordledger` is a local, offline coordination validator and fail-closed gate for JSON records
-stored in a Git repository. It makes no outbound network requests and runs no shell commands.
+stored in a Git repository. It never runs a shell: every external command is `git`, started
+directly with a fixed argument list. By default it also makes no network requests:
+
+- **Network access happens only with claim pushes**, that is `coordledger start --push`, or any
+  `start` when the ledger sets `claim_push = true` (`coordledger init --claim-push`). The claim is
+  committed locally and sent with `git push` to the ledger's `claim_remote` (default `origin`). If
+  that push times out, `coordledger` runs `git ls-remote` against the same push URL to find out
+  whether the claim arrived.
+- **Local `git` calls**: heartbeats run `git rev-parse` and `git merge-base` to record `HEAD` and
+  check a heartbeat's commit against the clone's history, and claim pushes also run `git add`,
+  `git commit` and `git reset` on the claim record. Heartbeat calls ignore system and global Git
+  config; claim-push calls run with Git hooks and `core.fsmonitor` disabled. Outside a Git clone,
+  or without Git, the heartbeat check is skipped.
 
 ### Security boundaries to keep in mind
 
