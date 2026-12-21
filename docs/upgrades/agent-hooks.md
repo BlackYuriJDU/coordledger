@@ -74,7 +74,7 @@ time.
 2. **How a command names its operation.** (a) A leading environment assignment, `COORDLEDGER_OP=<id>`; or
    (b) the hook picks the only claimed operation of the guard's kind. Recommended: (a) because it is explicit
    and shows up in the agent's transcript; (b) can be a later convenience.
-3. **What happens when the ledger cannot be read.** Recommended: deny guarded and unguardable calls alike
+3. **What happens when the ledger cannot be read.** Recommended: deny every shell command while the config cannot be read, since the hook cannot tell which ones are guarded
    (fail closed, matching the project's design) and say why. Because the hook is registered only for the
    shell tool, other tools keep working.
 
