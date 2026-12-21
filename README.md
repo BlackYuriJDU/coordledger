@@ -312,8 +312,8 @@ smoke_test = "pass"
 ## Security notes
 
 `coordledger` makes no network calls unless claims are pushed (`start --push`, or
-`claim_push = true` in `coordledger.toml`): then it runs `git push` to the claim remote, and
-`git ls-remote` against it if the push times out. It never runs a shell; its only external
+`claim_push = true` in `coordledger.toml`): then it runs `git push` to the claim remote and,
+if the push times out, `git ls-remote` and possibly `git fetch` against it. It never runs a shell; its only external
 command is `git`, started with a fixed argument list. Heartbeats use a read-only `git` call
 (without system or global Git config) that records `HEAD` and checks a heartbeat's commit against
 the clone's history; outside a Git clone, or without Git, it is skipped. Claim pushes also commit

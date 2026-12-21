@@ -10,10 +10,12 @@ directly with a fixed argument list. By default it also makes no network request
   `start` when the ledger sets `claim_push = true` (`coordledger init --claim-push`). The claim is
   committed locally and sent with `git push` to the ledger's `claim_remote` (default `origin`). If
   that push times out, `coordledger` runs `git ls-remote` against the same push URL to find out
-  whether the claim arrived.
+  whether the claim arrived, and `git fetch` from that URL if the branch tip it reports is a commit
+  the clone does not have.
 - **Local `git` calls**: heartbeats run `git rev-parse` and `git merge-base` to record `HEAD` and
   check a heartbeat's commit against the clone's history, and claim pushes also run `git add`,
-  `git commit` and `git reset` on the claim record. Heartbeat calls ignore system and global Git
+  `git commit` and `git reset` on the claim record, plus read-only calls that inspect the branch,
+  the remote's URL and commits. Heartbeat calls ignore system and global Git
   config; claim-push calls run with Git hooks and `core.fsmonitor` disabled. Outside a Git clone,
   or without Git, the heartbeat check is skipped.
 
