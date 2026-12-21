@@ -167,9 +167,10 @@ reports `sync_ok: false`, the gate still fails `sync_healthy`.
     or invalid `.json` operation record still fails `ops_valid`, because it could hide a
     conflicting operation.
 13. **No overlapping shared operation (`no_shared_overlap`)**: even when nobody declared a
-    conflict, the gate refuses while another participant's `shared` operation has status `started`
-    or `in_progress` and its planned window overlaps this operation's window. An unreadable window
-    on that other operation also blocks.
+    conflict, the gate refuses while another participant's operation has status `started` or
+    `in_progress`, either that operation or this one is `shared`, and the two planned windows
+    overlap. An unreadable window on either operation also blocks. This is the same rule
+    `validate` applies to two active operations.
 
 ## Participant isolation
 

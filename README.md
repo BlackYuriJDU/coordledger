@@ -250,8 +250,9 @@ smoke_test = "pass"
   reviewed plan. A material change requires renewal of required approvals. Status and evidence
   updates preserve the digest when the plan fields stay the same. The gate ignores optional
   positive acknowledgments, while an explicit conflict from any peer blocks it.
-- **Overlapping shared work:** while another participant's shared-impact operation is `started` or
-  `in_progress` in an overlapping window, the gate says no, even if nobody declared a conflict.
+- **Overlapping shared work:** while another participant's operation is `started` or `in_progress`
+  in an overlapping window, and either that operation or this one is shared-impact, the gate says
+  no, even if nobody declared a conflict.
 - **Timezones**: `planned.utc` is always required (strict RFC 3339 with explicit offset). Optional
   `planned.local` must agree with that instant in its IANA `planned.timezone`. Announce stores
   the derived local time with its offset, including the correct side of a daylight-saving fold.
@@ -292,8 +293,9 @@ smoke_test = "pass"
 - **No built-in commit signature check yet**: coordledger validates `auth/<id>.json` structure and path
   matching, not GPG/SSH Git commit signatures (tracked in [ROADMAP.md](https://github.com/javadzareei/coordledger/blob/main/ROADMAP.md)).
 - **Overlap checks cover `shared` operations only**: `conflicts_with` is enforced when declared,
-  and an active `shared` operation blocks others in an overlapping window. Two `own_project`
-  operations that touch the same thing without a declared conflict are not flagged.
+  and a `shared` operation does not run beside another participant's active operation in an
+  overlapping window. Two `own_project` operations that touch the same thing without a declared
+  conflict are not flagged.
 
 ## Troubleshooting
 
