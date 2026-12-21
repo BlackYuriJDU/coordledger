@@ -162,7 +162,9 @@ An unconfirmed timeout is not a safe retry: `start` says NO, prints the claim SH
 local `started` record. Do not run the operation. Inspect that SHA and operation on the push
 destination, cancel any abandoned active claim, and reconcile the local record before retrying.
 If a competing remote commit proves the timed-out push could not fast-forward, `start` rolls back
-the local claim as it does for an ordinary rejection. The setting is off by default.
+the local claim as it does for an ordinary rejection. The rollback removes the claim commit or
+nothing: if something else committed in the same clone during the push, `start` leaves history alone
+and prints the claim SHA and how to undo it. The setting is off by default.
 
 ## CLI reference
 

@@ -995,8 +995,10 @@ def start_operation(
                         "remote": target.remote, "branch": target.branch, "commit": pushed.commit,
                     }
                 else:
-                    if pushed.rollback_commit:
-                        gitclaim.undo_commit(target, root / rel)
+                    if pushed.rollback_commit and pushed.commit is not None:
+                        leftover = gitclaim.undo_commit(target, root / rel, pushed.commit)
+                        if leftover is not None:
+                            problem = f"{problem}; {leftover}"
                     if not pushed.retain_record:
                         _write_bytes_atomic(root, rel, original)
                     result.pop("path", None)
