@@ -1211,10 +1211,14 @@ def evaluate_gate(
                 continue
             if other_id in declared or op_id in other_declared:
                 active_conflicts.append(other_id)
-            elif other.get("impact_scope") == "shared" and other.get("owner") != op_owner:
-                # Nobody declared a conflict, but another participant is already running a
-                # shared-impact operation. Block when the planned windows overlap, or when the
-                # other window cannot be read (fail closed).
+            elif other.get("owner") != op_owner and "shared" in (
+                op.get("impact_scope"),
+                other.get("impact_scope"),
+            ):
+                # Nobody declared a conflict, but another participant is already running an
+                # operation and one of the two has shared impact. Block when the planned windows
+                # overlap, or when either window cannot be read (fail closed). This is the same
+                # rule ``validate`` applies to two active operations.
                 other_window = _planned_window(other)
                 if (
                     own_window is None
@@ -1240,7 +1244,8 @@ def evaluate_gate(
             check(
                 "no_shared_overlap",
                 False,
-                "another participant's shared-impact operation is active in an overlapping window: "
+                "another participant's operation is active in an overlapping window and one of "
+                "the two has shared impact: "
                 + ", ".join(sorted(shared_overlaps)),
             )
 
