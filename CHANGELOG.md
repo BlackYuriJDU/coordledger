@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.3.0 (2026-12-21)
+## 0.3.0 (2026-12-22)
 
 The gate says NO in one more case, and a claim that could not be pushed never touches other work. An operation that overlapped an active one used to pass the gate although `validate` reported it.
 
