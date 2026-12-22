@@ -28,6 +28,8 @@ gate agent-a-20261014-api-deploy: NO
 
 It exits 1. Put `coordledger start` in front of a risky script or agent tool call: it checks the
 gate, claims the operation under a local lock, and refuses on anything missing, stale or corrupt.
+With the [hook for Claude Code](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md) (after 0.4.0), the
+agent cannot forget it: risky commands are refused until their operation is started.
 No server, no lock daemon, Python 3.11+ standard library only: `pip install coordledger`.
 
 Each participant writes only its own JSON files in a shared Git repository: heartbeats
@@ -191,6 +193,8 @@ Common flags (accepted either before or after the subcommand):
 | `coordledger gate <op-id> [--now T] [--synced-at T] [--json]` | Inspect the gate (`0` = YES, `1` = NO) |
 | `coordledger start <op-id> --as PARTICIPANT [--push] [--json]` | Check and claim under the local ledger lock, and with `--push` or `claim_push` also commit and push the claim (`0` = claimed, `1` = refused) |
 | `coordledger pending [PARTICIPANT] [--json]` | List operations requiring a participant's ack |
+| `coordledger hook claude-code` | Answer Claude Code's `PreToolUse` hook: refuse guarded commands without a started operation, see [HOOKS.md](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md) |
+| `coordledger hook check --command "..." [--json]` | The same answer for one command (`0` = allowed, `1` = refused) |
 
 ### Exit codes and `--json` errors
 
@@ -203,6 +207,8 @@ Common flags (accepted either before or after the subcommand):
   `gate`), missing/unknown participant or operation on writer commands, symlink rejection, or
   ownership violation (e.g. trying to acknowledge your own operation or update/record evidence for
   someone else's operation).
+- `hook claude-code` ends with `0` whether it refuses or not, since the refusal is in its output, and with `2`
+  when it cannot read the event. Claude Code blocks the command on `2`.
 - `3`: `ack`, `authorize`, or `set-status` refused because the target operation itself fails schema
   validation.
 
@@ -235,6 +241,9 @@ backup_verified = "pass"
 smoke_test = "pass"
 ```
 
+- **Guards** (`[[guard]]` with `kind` and `pattern`, needs a version after 0.4.0 for every participant): a shell
+  command that matches the pattern needs a started operation of that kind. Only `coordledger hook` reads them, see
+  [HOOKS.md](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md).
 - **Identity precedence**: `--as` > `COORDLEDGER_AS` environment variable > `default_participant`
   in config (applies uniformly to all writers including `evidence`, as well as `review`, `pending`,
   and `gate` heartbeat lookup, where `gate` falls back to the operation owner if none of the three
@@ -268,6 +277,7 @@ smoke_test = "pass"
 ## Protocol and documentation
 
 - [Protocol specification](https://github.com/javadzareei/coordledger/blob/main/docs/PROTOCOL.md) — layout, lifecycle, monitoring cycle, and gate rules
+- [Hooks](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md) — ask the gate before a risky command, with Claude Code or any other agent
 - [Design and architecture](https://github.com/javadzareei/coordledger/blob/main/docs/DESIGN.md) — module boundaries, invariants, and threat model
 - [Roadmap](https://github.com/javadzareei/coordledger/blob/main/ROADMAP.md) — upcoming milestones and good first issues
 - [Changelog](https://github.com/javadzareei/coordledger/blob/main/CHANGELOG.md)

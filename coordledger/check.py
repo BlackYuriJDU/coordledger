@@ -132,14 +132,46 @@ _CONFIG_FIELDS = frozenset(
         "prerequisites",
         "claim_push",
         "claim_remote",
+        "guard",
     }
 )
+_GUARD_FIELDS = frozenset({"kind", "pattern"})
 _REMOTE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
 _SCHEMA_NAMES = frozenset({"operation", "ack", "auth", "heartbeat", "evidence"})
 
 
 class ConfigError(ValueError):
     """Raised when ledger configuration is missing, unreadable, or invalid."""
+
+
+@dataclass(frozen=True)
+class Guard:
+    """Shell commands that match ``pattern`` need a started operation of ``kind`` (see ``hook.py``).
+
+    The pattern is a Python regular expression that may match anywhere in the command. ``^`` and
+    ``$`` also match at the lines of a command with several lines.
+    """
+
+    kind: str
+    pattern: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, str):
+            raise ConfigError("kind must be a string")
+        if not isinstance(self.pattern, str):
+            raise ConfigError("pattern must be a string")
+        try:
+            matches_empty = self.search("") is not None
+        except (re.error, OverflowError, RecursionError) as exc:
+            raise ConfigError(f"pattern {self.pattern!r} is not a regular expression: {exc}") from exc
+        if matches_empty:
+            raise ConfigError(
+                f"pattern {self.pattern!r} also matches an empty command, so it would guard every command"
+            )
+
+    def search(self, command: str) -> re.Match[str] | None:
+        """Return the first match of the pattern in ``command``."""
+        return re.search(self.pattern, command, re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -155,6 +187,7 @@ class LedgerConfig:
     ack_policy: str = "all"
     claim_push: bool = False
     claim_remote: str = "origin"
+    guards: tuple[Guard, ...] = ()
 
     def __post_init__(self) -> None:
         if self.ack_policy not in ("all", "listed"):
@@ -206,6 +239,11 @@ class LedgerConfig:
                     raise ConfigError(
                         f"prerequisites.{kind}.{req_key} must be a string, integer, boolean, or null"
                     )
+        for number, guard in enumerate(self.guards, start=1):
+            if not isinstance(guard, Guard):
+                raise ConfigError(f"guard {number}: must be a Guard")
+            if guard.kind not in seen_kinds:
+                raise ConfigError(f"guard {number}: kind {guard.kind!r} is not in kinds")
 
 
 def is_strict_int(value: Any) -> bool:
@@ -417,6 +455,26 @@ def parse_timestamp(value: Any) -> float | None:
     return ts if math.isfinite(ts) else None
 
 
+def _parse_guards(raw: Any) -> tuple[Guard, ...]:
+    if not isinstance(raw, list):
+        raise ConfigError("guard must be a list of tables, each written as [[guard]]")
+    guards: list[Guard] = []
+    for number, entry in enumerate(raw, start=1):
+        if not isinstance(entry, dict):
+            raise ConfigError(f"guard {number}: must be a table with kind and pattern")
+        unknown = sorted(set(entry) - _GUARD_FIELDS)
+        if unknown:
+            raise ConfigError(f"guard {number}: unknown key(s): {', '.join(unknown)}")
+        missing = sorted(_GUARD_FIELDS - set(entry))
+        if missing:
+            raise ConfigError(f"guard {number}: missing {' and '.join(missing)}")
+        try:
+            guards.append(Guard(kind=entry["kind"], pattern=entry["pattern"]))
+        except ConfigError as exc:
+            raise ConfigError(f"guard {number}: {exc}") from exc
+    return tuple(guards)
+
+
 def parse_config(raw: Any) -> LedgerConfig:
     """Validate and construct a :class:`LedgerConfig` from a parsed TOML or JSON mapping."""
     if not isinstance(raw, dict):
@@ -479,6 +537,7 @@ def parse_config(raw: Any) -> LedgerConfig:
         ack_policy=raw.get("ack_policy", "all"),
         claim_push=raw.get("claim_push", False),
         claim_remote=raw.get("claim_remote", "origin"),
+        guards=_parse_guards(raw.get("guard", [])),
     )
 
 
@@ -576,6 +635,9 @@ def config_weakens(ledger: LedgerConfig, other: LedgerConfig) -> list[str]:
         problems.append("turns off claim_push")
     elif ledger.claim_push and other.claim_remote != ledger.claim_remote:
         problems.append(f"changes claim_remote from {ledger.claim_remote} to {other.claim_remote}")
+    for number, guard in enumerate(ledger.guards, start=1):
+        if guard not in other.guards:
+            problems.append(f"drops or changes guard {number} ({guard.kind})")
     return problems
 
 
