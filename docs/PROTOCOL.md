@@ -73,7 +73,10 @@ Finish an active operation before moving it back to a pre-start state. An owner 
    With `claim_push = true` (or `start --push`), `start` also commits only the operation file
    (`coordledger: start <id>`) and pushes that exact commit to the same branch on `claim_remote`.
    Use one push destination and a branch protected against force-pushes and deletion. A rejected
-   push restores the previous local commit and record. A detached HEAD, missing remote, or ledger
+   push restores the previous local commit and record. The branch moves back only while the claim is
+   its last commit (a compare-and-swap); after a commit by another process, `start` restores the
+   record, leaves the claim commit in place and names it, so a person can undo it before the next
+   push. A detached HEAD, missing remote, or ledger
    outside Git makes `start` say NO without pushing. Hooks and signing are skipped for this commit.
    An explicit `--config` cannot turn `claim_push` off or change `claim_remote`.
 

@@ -12,6 +12,7 @@ turn off hooks, ``core.fsmonitor``, commit signing and the ``ext::`` transport, 
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -192,6 +193,24 @@ def _reconcile_timeout(target: ClaimTarget, rel: str, sha: str) -> ClaimResult:
         return unknown
 
 
+def _claim_commit(target: ClaimTarget, rel: str, message: str) -> str | None:
+    """Return the SHA of the claim commit just made, or None if ``HEAD`` is some other commit."""
+    try:
+        head = _git(target.top, "rev-parse", "--verify", "HEAD^{commit}")
+        sha = head.stdout.strip() if _ok(head) and head is not None else ""
+        if not _OID.fullmatch(sha):
+            return None
+        # Another process may have committed in this clone since our commit.
+        subject = _git(target.top, "log", "-1", "--no-show-signature", "--format=%s", sha)
+        changed = _git(target.top, "diff-tree", "-r", "-z", "--no-commit-id", "--name-only", sha)
+    except _Timeout:
+        return None
+    if not _ok(subject) or subject is None or not _ok(changed) or changed is None:
+        return None
+    ours = subject.stdout.rstrip("\n") == message and changed.stdout.split("\0") == [rel, ""]
+    return sha if ours else None
+
+
 def commit_and_push(target: ClaimTarget, path: Path, message: str) -> ClaimResult:
     """Commit only ``path`` and push the exact claim, reconciling a timed-out push."""
     rel = os.path.relpath(path.resolve(), target.top.resolve())
@@ -204,14 +223,13 @@ def commit_and_push(target: ClaimTarget, path: Path, message: str) -> ClaimResul
             return ClaimResult(problem=f"could not commit the claim: {_detail(committed)}")
     except _Timeout:
         return ClaimResult(problem="git did not answer in time while committing the claim")
-    try:
-        head = _git(target.top, "rev-parse", "--verify", "HEAD^{commit}")
-    except _Timeout:
-        head = None
-    sha = head.stdout.strip() if _ok(head) and head is not None else ""
-    if not _OID.fullmatch(sha):
+    sha = _claim_commit(target, rel, message)
+    if sha is None:
+        # Without its SHA the commit cannot be removed safely, so history stays as it is.
         return ClaimResult(
-            problem="could not identify the local claim commit; no push attempted", rollback_commit=True,
+            problem="could not identify the local claim commit; no push attempted. "
+                    f"If this clone holds the commit {message!r}, undo it before the next push: "
+                    f"commit {rel} as it is now",
         )
     try:
         pushed = _git(
@@ -226,20 +244,38 @@ def commit_and_push(target: ClaimTarget, path: Path, message: str) -> ClaimResul
     out = (pushed.stdout if pushed is not None else "") + (pushed.stderr if pushed is not None else "")
     if "[rejected]" in out or "non-fast-forward" in out or "fetch first" in out:
         return ClaimResult(
+            commit=sha,
             problem=f"{target.remote} already has newer commits on {target.branch} (another clone may have "
                     "claimed first); pull and run the gate again",
             rollback_commit=True,
         )
     return ClaimResult(
+        commit=sha,
         problem=f"could not push the claim to {target.remote}: {_detail(pushed)}", rollback_commit=True,
     )
 
 
-def undo_commit(target: ClaimTarget, path: Path) -> None:
-    """Drop the claim commit made by :func:`commit_and_push` and unstage ``path``."""
+def undo_commit(target: ClaimTarget, path: Path, sha: str) -> str | None:
+    """Drop the claim commit ``sha`` made by :func:`commit_and_push` and unstage ``path``.
+
+    The branch moves back only if ``sha`` is still its last commit, so a commit that another
+    process made during the push is never removed. Returns None when the claim commit is gone,
+    or what a person has to do when it had to stay.
+    """
     rel = os.path.relpath(path.resolve(), target.top.resolve())
     try:
-        _git(target.top, "reset", "--quiet", "--soft", "HEAD~1")
-        _git(target.top, "reset", "--quiet", "HEAD", "--", rel)
+        # With the old value given, update-ref is a compare-and-swap.
+        moved = _git(
+            target.top, "update-ref", "-m", "coordledger: drop refused claim",
+            f"refs/heads/{target.branch}", f"{sha}^", sha,
+        )
     except _Timeout:
-        pass
+        moved = None
+    if _ok(moved):
+        with contextlib.suppress(_Timeout):
+            _git(target.top, "reset", "--quiet", "HEAD", "--", rel)
+        return None
+    return (
+        f"claim commit {sha} stays in local history because {target.branch} has moved on or could "
+        f"not be reset. Undo it before the next push: commit {rel} as it is now"
+    )
