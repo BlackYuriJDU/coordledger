@@ -317,8 +317,9 @@ smoke_test = "pass"
 ## Security notes
 
 `coordledger` makes no network calls. Its only external command is a read-only `git` call
-(without system or global Git config) that records `HEAD` in a heartbeat and checks a heartbeat's
-commit against the clone's history; outside a Git clone, or without Git, it is skipped. Path validation ensures
+(without system or global Git config, except your `safe.directory` entries) that records `HEAD` in a
+heartbeat and checks a heartbeat's commit against the clone's history; outside a Git clone, or
+without Git, it is skipped, and a clone that Git cannot read fails the check. Path validation ensures
 identifiers cannot traverse outside the ledger root, symlinks inside the ledger root are rejected
 on both reads and writes, JSON parsing rejects duplicate keys and non-standard `NaN`/`Infinity`
 constants, and the gate refuses an invalid operation inventory or invalid acknowledgment, authorization, or heartbeat

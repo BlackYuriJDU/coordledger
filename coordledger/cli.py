@@ -24,7 +24,7 @@ from coordledger.check import (
     load_config,
 )
 from coordledger.gate import check_gate, find_pending, parse_time_arg, validate_ledger
-from coordledger.gitinfo import head_commit
+from coordledger.gitinfo import GitCheckError, head_commit
 from coordledger.ops import (
     ENV_PARTICIPANT,
     LedgerOperationError,
@@ -432,13 +432,24 @@ def _cmd_init(args: argparse.Namespace) -> int:
 def _cmd_heartbeat(args: argparse.Namespace) -> int:
     cfg = load_config(args.ledger, config_path=args.config)
     participant = resolve_participant(cfg, args.participant)
+    commit = args.commit
+    if commit is None:
+        try:
+            commit = head_commit(args.ledger)
+        except GitCheckError as exc:
+            # A failed sync must stay reportable, and the gate refuses it with or without a commit.
+            if not args.sync_failed:
+                raise LedgerOperationError(
+                    f"Git could not read the ledger's clone: {exc}; the gate would refuse it too, "
+                    "so fix that first, or report the failed sync with --sync-failed"
+                ) from exc
     rel = write_heartbeat(
         args.ledger,
         participant,
         config=cfg,
         at=args.at,
         sync_ok=not args.sync_failed,
-        commit=args.commit if args.commit is not None else head_commit(args.ledger),
+        commit=commit,
         note=args.note,
     )
     print(rel)

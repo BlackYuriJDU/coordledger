@@ -36,7 +36,7 @@ from coordledger.check import (
     validate_heartbeat,
     validate_operation,
 )
-from coordledger.gitinfo import commit_in_history
+from coordledger.gitinfo import GitCheckError, commit_in_history
 
 TERMINAL_STATUSES = frozenset({"done", "cancelled", "failed"})
 _IGNORED_MARKER_FILES = frozenset({".gitkeep"})
@@ -194,7 +194,17 @@ def load_sync_from_heartbeat(
 
     commit = hb.get("commit")
     if isinstance(commit, str):
-        in_history = commit_in_history(root, commit)
+        try:
+            in_history = commit_in_history(root, commit)
+        except GitCheckError as exc:
+            return {
+                "ok": False,
+                "reason": (
+                    f"heartbeat {rel} records commit {commit}, but Git could not check it "
+                    f"against this clone's history: {exc}"
+                ),
+                "source": rel,
+            }
         if in_history is False:
             return {
                 "ok": False,

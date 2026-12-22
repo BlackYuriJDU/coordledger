@@ -562,7 +562,8 @@ def config_weakens(ledger: LedgerConfig, other: LedgerConfig) -> list[str]:
     for kind, wanted in ledger.prerequisites.items():
         have = other.prerequisites.get(kind, {})
         for key, value in wanted.items():
-            if key not in have or have[key] != value:
+            # The gate matches types strictly, and in Python True == 1.
+            if key not in have or not _prereq_matches(have[key], value):
                 problems.append(f"drops or changes prerequisite {kind}.{key}")
     if other.default_participant != ledger.default_participant:
         # The gate checks the heartbeat of the default participant when no --as is given, so a

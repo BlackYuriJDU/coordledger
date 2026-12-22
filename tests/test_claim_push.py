@@ -232,6 +232,24 @@ def test_config_round_trip_and_weakening(tmp_path: Path) -> None:
         parse_config({"participants": ["agent-a"], "claim_push": "yes"})
 
 
+@pytest.mark.parametrize(
+    ("ledger_value", "side_value"), [("true", "1"), ("false", "0"), ("1", "true"), ("0", "false")]
+)
+def test_config_weakening_compares_prerequisite_types(
+    tmp_path: Path, ledger_value: str, side_value: str
+) -> None:
+    # In Python True == 1 and False == 0, but the gate tells them apart.
+    text = 'participants = ["agent-a"]\nkinds = ["reboot"]\n[prerequisites.reboot]\ntests_passed = {}\n'
+    (tmp_path / "coordledger.toml").write_text(text.format(ledger_value), encoding="utf-8")
+    side = tmp_path / "side.toml"
+    side.write_text(text.format(side_value), encoding="utf-8")
+    with pytest.raises(ConfigError, match="prerequisite reboot.tests_passed"):
+        load_config(tmp_path, config_path=side)
+
+    side.write_text(text.format(ledger_value), encoding="utf-8")
+    load_config(tmp_path, config_path=side)
+
+
 def test_cli_start_push_reports_the_remote(two_clones: tuple[Path, Path, Path]) -> None:
     _, first, _ = two_clones
     proc = subprocess.run(
