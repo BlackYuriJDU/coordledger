@@ -22,3 +22,5 @@ Maintainer: [@javadzareei](https://github.com/javadzareei)
 - [@6Riemann9](https://github.com/6Riemann9)
   - [#42](https://github.com/javadzareei/coordledger/pull/42) test: cover error cases and ignore rules in gate.load\_acks
   - [#43](https://github.com/javadzareei/coordledger/pull/43) test: cover refusal and not-found paths in gate.load\_operation
+- [@mdabydeen](https://github.com/mdabydeen)
+  - [#47](https://github.com/javadzareei/coordledger/pull/47) fix(ops): respect umask when creating ledger files
