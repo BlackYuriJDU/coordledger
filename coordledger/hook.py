@@ -43,11 +43,8 @@ _SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
 _ASSIGNMENT = re.compile(
     r"""[ \t]*([A-Za-z_][A-Za-z0-9_]*)=((?:'[^']*'|"[^"$`\\]*"|[^\s'"`$();&|<>\\])*)(?:[ \t]+|\Z)"""
 )
-# One call of coordledger itself and nothing else. Its arguments may well contain a guarded word,
-# such as the title "reboot the host", and nobody could announce or claim if that were refused.
-_OWN_COMMAND = re.compile(
-    r"\s*(?:[\w./~-]*/)?(?:python3?[ \t]+-m[ \t]+)?coordledger(?:[ \t][^;&|<>()`$\\\n\r]*)?\s*"
-)
+# Characters that can start a second command or a substitution.
+_SHELL_SYNTAX = re.compile(r"[;&|<>()`$\\\n\r]")
 
 
 @dataclass(frozen=True)
@@ -98,9 +95,25 @@ def _split_command(command: str) -> tuple[list[str], str, str]:
     return operations, "".join(others) + rest, rest
 
 
+def _is_own_command(command: str) -> bool:
+    """Say whether ``command`` is one call of coordledger itself and nothing else.
+
+    Its arguments may well contain a guarded word, such as the title "reboot the host", and nobody
+    could announce or claim if that were refused.
+    """
+    command = command.strip()
+    if not command or _SHELL_SYNTAX.search(command):
+        return False
+    words = command.split()
+    program = words[0].rpartition("/")[2]
+    if program in ("python", "python3"):
+        return words[1:3] == ["-m", "coordledger"]
+    return program == "coordledger"
+
+
 def _matching_guards(config: LedgerConfig, command: str) -> tuple[list[str], tuple[Guard, ...]]:
     operations, without_operation, bare = _split_command(command)
-    if _OWN_COMMAND.fullmatch(bare):
+    if _is_own_command(bare):
         return operations, ()
     # The operation id is left out, since it often contains the guarded word. The bare form is
     # there for patterns that start with ^.

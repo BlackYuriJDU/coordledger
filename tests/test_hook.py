@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -149,6 +150,7 @@ def test_an_explicit_config_may_add_guards_but_not_drop_one(tmp_path: Path) -> N
         "coordledger announce --title 'kubectl apply for web' --kind deploy",
         "COORDLEDGER_AS=agent-a python3 -m coordledger start agent-a-20261013-deploy.sh",
         ".venv/bin/coordledger start agent-a-20261013-deploy.sh",
+        "/usr/bin/python3 -m coordledger gate agent-a-20261013-deploy.sh\n",
     ],
 )
 def test_commands_without_a_guard_run(tmp_path: Path, command: str) -> None:
@@ -171,6 +173,8 @@ def test_commands_without_a_guard_run(tmp_path: Path, command: str) -> None:
         "coordledger validate; reboot",
         "coordledger validate\nreboot",
         "coordledger validate $(kubectl apply -f x)",
+        "python3 deploy.sh -m coordledger",
+        "xcoordledger ./deploy.sh",
         "kubectl  apply -f web.yaml",
         "./deploy.sh",
     ],
@@ -476,6 +480,24 @@ def test_check_says_when_there_is_nothing_to_guard(
     assert "has no guards" in capsys.readouterr().out
 
 
-def test_guard_is_a_plain_value() -> None:
-    assert Guard("deploy", "x") == Guard("deploy", "x")
+def test_a_guard_sees_each_line() -> None:
     assert Guard("deploy", "^x").search("a\nx") is not None
+    assert Guard("deploy", "^x").search("a x") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "coordledger " + " " * 300_000 + ";reboot",
+        "A=" + "'x'" * 100_000 + ";reboot",
+        "A=x " * 50_000 + ";reboot",
+        "/a" * 150_000 + ";reboot",
+        "'" * 300_001 + ";reboot",
+    ],
+)
+def test_a_very_long_command_takes_no_time(tmp_path: Path, command: str) -> None:
+    # The hook has seconds. A command that keeps it busy would run into its timeout.
+    root = make_ledger(tmp_path)
+    started = time.perf_counter()
+    assert not ask(root, command).allow
+    assert time.perf_counter() - started < 2.0
