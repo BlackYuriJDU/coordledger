@@ -989,6 +989,27 @@ def _planned_window(record: dict[str, Any]) -> tuple[float, float] | None:
     return (start, end) if math.isfinite(end) else None
 
 
+def _is_overrunning(record: dict[str, Any], now: float) -> bool:
+    """Tell whether ``record`` is still active although its planned window has ended."""
+    window = _planned_window(record)
+    return record.get("status") in ACTIVE_STATUSES and window is not None and window[1] < now
+
+
+def _shared_windows_overlap(op_a: dict[str, Any], op_b: dict[str, Any], now: float) -> bool:
+    """Tell whether two operations, one of them shared, may run at the same time.
+
+    The gate and ``validate`` both use this rule. An operation that is still active after its
+    planned window has not ended, so its window counts as open until ``now``. A window that
+    cannot be read overlaps everything (fail closed).
+    """
+    win_a, win_b = _planned_window(op_a), _planned_window(op_b)
+    if win_a is None or win_b is None:
+        return True
+    end_a = now if _is_overrunning(op_a, now) else win_a[1]
+    end_b = now if _is_overrunning(op_b, now) else win_b[1]
+    return win_a[0] <= end_b and win_b[0] <= end_a
+
+
 def _record_check(checks: dict[str, bool], name: str, ok: bool) -> None:
     if name in checks:
         raise ValueError(f"duplicate check name: {name}")
@@ -1201,7 +1222,7 @@ def evaluate_gate(
         declared, op_cw_ok = _extract_conflicts_with(op)
         active_conflicts: list[str] = []
         shared_overlaps: list[str] = []
-        own_window = _planned_window(op)
+        overrunning: list[str] = []
         conflict_errors: list[str] = []
         if not op_cw_ok:
             conflict_errors.append("operation conflicts_with must be a list of strings")
@@ -1229,21 +1250,17 @@ def evaluate_gate(
                 continue
             if other_id in declared or op_id in other_declared:
                 active_conflicts.append(other_id)
-            elif other.get("owner") != op_owner and "shared" in (
-                op.get("impact_scope"),
-                other.get("impact_scope"),
+            elif (
+                other.get("owner") != op_owner
+                and "shared" in (op.get("impact_scope"), other.get("impact_scope"))
+                and _shared_windows_overlap(op, other, now)
             ):
                 # Nobody declared a conflict, but another participant is already running an
-                # operation and one of the two has shared impact. Block when the planned windows
-                # overlap, or when either window cannot be read (fail closed). This is the same
-                # rule ``validate`` applies to two active operations.
-                other_window = _planned_window(other)
-                if (
-                    own_window is None
-                    or other_window is None
-                    or (own_window[0] <= other_window[1] and other_window[0] <= own_window[1])
-                ):
-                    shared_overlaps.append(other_id)
+                # operation and one of the two has shared impact. Block when the windows overlap.
+                # This is the same rule ``validate`` applies to two active operations.
+                shared_overlaps.append(other_id)
+                if _is_overrunning(other, now):
+                    overrunning.append(f"{other_id} (owner {other.get('owner')})")
         if declared or active_conflicts or conflict_errors:
             details: list[str] = []
             if active_conflicts:
@@ -1259,13 +1276,17 @@ def evaluate_gate(
             )
 
         if shared_overlaps:
-            check(
-                "no_shared_overlap",
-                False,
+            detail = (
                 "another participant's operation is active in an overlapping window and one of "
-                "the two has shared impact: "
-                + ", ".join(sorted(shared_overlaps)),
+                "the two has shared impact: " + ", ".join(sorted(shared_overlaps))
             )
+            if overrunning:
+                detail += (
+                    "; past its planned window but still marked as active: "
+                    + ", ".join(sorted(overrunning))
+                    + "; its owner sets the status to done, failed or cancelled once it has ended"
+                )
+            check("no_shared_overlap", False, detail)
 
     result: dict[str, Any] = {
         "ok": all(checks.values()) and not reasons,

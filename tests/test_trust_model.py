@@ -150,16 +150,25 @@ def test_validate_reports_two_active_overlapping_operations(tmp_path: Path) -> N
     assert any(b_rel in e and "active at the same time" in e for e in results[a_rel])
     assert any(a_rel in e and "active at the same time" in e for e in results[b_rel])
 
-    # Windows that do not overlap are fine.
+    # Windows that do not overlap are fine while nobody is late.
     _set_status(ledger, "agent-b", other, "ready")
     rec_path = ledger / "ops" / "agent-b" / f"{other}.json"
     rec = json.loads(rec_path.read_text())
     rec["planned"]["utc"] = "2026-10-13T12:00:00Z"
     rec["status"] = "in_progress"
     rec_path.write_text(json.dumps(rec, indent=2) + "\n")
-    results = dict(validate_ledger(ledger))
+    results = dict(validate_ledger(ledger, now=NOW))
     assert not results[a_rel]
     assert not results[b_rel]
+
+    # An hour into the second window the first operation is still active, so both run at once.
+    later = parse_timestamp("2026-10-13T13:00:00Z")
+    results = dict(validate_ledger(ledger, now=later))
+    assert any(f"past its planned window: {a_rel}" in e for e in results[a_rel])
+    assert any(f"past its planned window: {a_rel}" in e for e in results[b_rel])
+
+    # Without ``now`` the current time counts, which is after both windows.
+    assert dict(validate_ledger(ledger))[a_rel]
 
     # Once one of them is finished, nothing is reported.
     set_operation_status(ledger, "agent-b", other, "done")

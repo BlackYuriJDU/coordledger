@@ -453,6 +453,23 @@ def test_shared_overlap_ignores_finished_same_owner_and_disjoint_ops() -> None:
     assert "no_shared_overlap" not in res["checks"]
 
 
+def test_active_op_past_its_planned_window_still_blocks() -> None:
+    # Planned 06:00 to 06:30 and still running when this operation asks at 07:35.
+    late = {"utc": "2026-10-13T06:00:00Z", "window_s": 1800}
+    for status in ("started", "in_progress"):
+        res = run_gate(other_ops=[_other_shared_op(status=status, planned=late)])
+        assert res["checks"]["no_shared_overlap"] is False
+        reason = next(r for r in res["reasons"] if "past its planned window" in r)
+        assert "agent-b-20261013-migration (owner agent-b)" in reason
+
+    # An operation inside its window is not called late, and one that has ended does not block.
+    res_on_time = run_gate(other_ops=[_other_shared_op()])
+    assert not any("past its planned window" in r for r in res_on_time["reasons"])
+    for status in ("done", "failed", "cancelled"):
+        res = run_gate(other_ops=[_other_shared_op(status=status, planned=late)])
+        assert res["ok"], res["reasons"]
+
+
 def test_shared_op_is_blocked_by_another_participants_active_own_project_op() -> None:
     # validate flags an active pair when either side is shared, so the gate must refuse it too.
     res = run_gate(other_ops=[_other_shared_op(impact_scope="own_project")])
