@@ -132,7 +132,7 @@ def _has_git_entry(root: str | Path) -> bool:
     return any(_is_git_entry(folder / ".git") for folder in (path, *path.parents))
 
 
-def _trusted(root: str | Path) -> tuple[str, ...] | None:
+def _safe_directories_for(root: str | Path) -> tuple[str, ...] | None:
     """Return the ``safe.directory`` values needed to read the work tree holding ``root``.
 
     Returns ``None`` when Git is missing or ``root`` is not in a repository, and raises
@@ -190,7 +190,7 @@ def in_work_tree(root: str | Path) -> bool:
 
     Raises :class:`GitCheckError` when there is a clone but Git cannot read it.
     """
-    return _trusted(root) is not None
+    return _safe_directories_for(root) is not None
 
 
 def head_commit(root: str | Path) -> str | None:
@@ -200,7 +200,7 @@ def head_commit(root: str | Path) -> str | None:
     the ledger format, so it is left out too. Raises :class:`GitCheckError` when there is a clone
     but Git cannot read it.
     """
-    safe = _trusted(root)
+    safe = _safe_directories_for(root)
     sha = None if safe is None else _head(root, safe)
     return sha if sha is not None and _SHA_RE.fullmatch(sha) else None
 
@@ -215,7 +215,7 @@ def commit_in_history(root: str | Path, commit: str) -> bool | None:
     """
     if not _SHA_RE.fullmatch(commit.lower()):
         return False
-    safe = _trusted(root)
+    safe = _safe_directories_for(root)
     if safe is None:
         return None
     head = _head(root, safe)
