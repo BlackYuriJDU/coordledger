@@ -2,8 +2,8 @@
 
 Provides subcommands for initializing a ledger, recording heartbeats, announcing
 operations, writing peer acknowledgments and human authorizations, updating status,
-recording evidence, reviewing pending work, validating all records, and running the
-fail-closed execution gate.
+recording evidence, reviewing pending work, validating all records, running the
+fail-closed execution gate, and answering the hooks of coding agents.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from coordledger.check import (
 )
 from coordledger.gate import check_gate, find_pending, parse_time_arg, validate_ledger
 from coordledger.gitinfo import GitCheckError, head_commit
+from coordledger.hook import ENV_OPERATION, claude_code, decide
 from coordledger.ops import (
     ENV_PARTICIPANT,
     LedgerOperationError,
@@ -399,6 +400,27 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_pend.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output")
 
+    p_hook = sub.add_parser(
+        "hook", help="Say whether a guarded shell command may run, for hooks of coding agents"
+    )
+    hooks = p_hook.add_subparsers(dest="hook_cmd", required=True)
+    hooks.add_parser(
+        "claude-code",
+        parents=[common],
+        help="Answer a PreToolUse event of Claude Code from standard input",
+    )
+    p_check = hooks.add_parser(
+        "check",
+        parents=[common],
+        help="Answer for one command (exit 0 = allowed, 1 = refused)",
+        description="Answer for one command. A guarded command names its started operation with a "
+        f"leading {ENV_OPERATION}=<operation id>.",
+    )
+    p_check.add_argument(
+        "--command", dest="shell_command", required=True, help="The shell command, as one argument"
+    )
+    p_check.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output")
+
     return parser
 
 
@@ -716,6 +738,31 @@ def _cmd_pending(args: argparse.Namespace) -> int:
     return 1 if errors else 0
 
 
+def _cmd_hook(args: argparse.Namespace) -> int:
+    if args.hook_cmd == "check":
+        decision = decide(
+            args.ledger, args.shell_command, participant=args.participant, config_path=args.config
+        )
+        print(json.dumps(decision.to_dict(), indent=2) if args.as_json else decision.explain())
+        return 0 if decision.allow else 1
+    # Claude Code blocks a call on exit code 2 and goes on after any other failure.
+    try:
+        answer = claude_code(
+            args.ledger,
+            sys.stdin.buffer.read(),
+            participant=args.participant,
+            config_path=args.config,
+        )
+        if answer is not None:
+            if sys.stdout is None:  # print() would say nothing, and nobody would see the refusal
+                raise OSError("standard output is closed")
+            print(answer, flush=True)
+    except Exception as exc:
+        print(f"coordledger hook claude-code: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def _emit_cli_error(args: argparse.Namespace, message: str) -> None:
     print(f"error: {message}", file=sys.stderr)
     if getattr(args, "as_json", False):
@@ -740,6 +787,7 @@ def main(argv: list[str] | None = None) -> int:
         "gate": _cmd_gate,
         "start": _cmd_start,
         "pending": _cmd_pending,
+        "hook": _cmd_hook,
     }
     try:
         return handlers[args.cmd](args)
