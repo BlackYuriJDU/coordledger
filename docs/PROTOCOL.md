@@ -180,8 +180,10 @@ reports `sync_ok: false`, the gate still fails `sync_healthy`.
 13. **No overlapping shared operation (`no_shared_overlap`)**: even when nobody declared a
     conflict, the gate refuses while another participant's operation has status `started` or
     `in_progress`, either that operation or this one is `shared`, and the two planned windows
-    overlap. An unreadable window on either operation also blocks. This is the same rule
-    `validate` applies to two active operations.
+    overlap. An operation that is still active after its planned window has not ended, so its
+    window counts as open until now: it keeps blocking until its owner sets its status to `done`,
+    `failed` or `cancelled`. An unreadable window on either operation also blocks. This is the
+    same rule `validate` applies to two active operations.
 
 ## Participant isolation
 

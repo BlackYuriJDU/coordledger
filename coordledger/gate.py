@@ -21,8 +21,9 @@ from coordledger.check import (
     LedgerConfig,
     _approval_plan_error,
     _extract_conflicts_with,
-    _planned_window,
+    _is_overrunning,
     _required_ackers,
+    _shared_windows_overlap,
     evaluate_gate,
     load_config,
     load_json,
@@ -630,6 +631,7 @@ def validate_ledger(
     *,
     config: LedgerConfig | None = None,
     config_path: str | Path | None = None,
+    now: float | None = None,
 ) -> list[tuple[str, list[str]]]:
     """Validate every record in a ledger directory against schemas, config, and path ownership.
 
@@ -637,6 +639,9 @@ def validate_ledger(
     subdirectories, duplicate operation IDs, self-acknowledgments, and orphan ack/auth/evidence
     records. Returns a sorted list of ``(relative_path, errors)`` pairs; an empty ``errors``
     list means that record passed all checks.
+
+    ``now`` (UTC epoch seconds, by default the current time) decides which active operations
+    have run past their planned window.
     """
     root = Path(ledger_root)
     cfg = config if config is not None else load_config(root, config_path=config_path)
@@ -646,7 +651,7 @@ def validate_ledger(
         stem: owner for owner, stem, _ in entries
         if f"ops/{owner}/{stem}.json" not in invalid
     }
-    _report_active_overlaps(entries, invalid, results)
+    _report_active_overlaps(entries, invalid, results, time.time() if now is None else now)
 
     def _iter_flat_dir(dirname: str) -> list[tuple[str, Path]]:
         subdir = root / dirname
@@ -782,13 +787,15 @@ def _report_active_overlaps(
     entries: list[tuple[str, str, dict[str, Any]]],
     invalid: set[str],
     results: list[tuple[str, list[str]]],
+    now: float,
 ) -> None:
     """Flag pairs of active operations by different owners that should not run together.
 
     ``start`` claims an operation under a lock on the local machine only, so two clones can each
     start an operation before either one is pushed. Once both records reach the shared ledger,
     this check reports the pair: a declared ``conflicts_with`` in either direction, or a
-    ``shared`` operation whose planned window overlaps the other's (or cannot be read).
+    ``shared`` operation whose window overlaps the other's (or cannot be read). The window of an
+    active operation stays open until ``now`` when it runs longer than planned.
     """
     errors_by_rel = {rel: errs for rel, errs in results}
     active = [
@@ -805,13 +812,12 @@ def _report_active_overlaps(
             if op_b.get("id") in declared_a or op_a.get("id") in declared_b:
                 why = "declared as conflicting"
             elif "shared" in (op_a.get("impact_scope"), op_b.get("impact_scope")):
-                win_a = _planned_window(op_a)
-                win_b = _planned_window(op_b)
-                if win_a is not None and win_b is not None and not (
-                    win_a[0] <= win_b[1] and win_b[0] <= win_a[1]
-                ):
+                if not _shared_windows_overlap(op_a, op_b, now):
                     continue
                 why = "shared impact with overlapping planned windows"
+                overrunning = [rel for rel, op in ((rel_a, op_a), (rel_b, op_b)) if _is_overrunning(op, now)]
+                if overrunning:
+                    why = f"shared impact; past its planned window: {', '.join(overrunning)}"
             else:
                 continue
             for rel, other in ((rel_a, rel_b), (rel_b, rel_a)):

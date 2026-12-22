@@ -254,7 +254,8 @@ smoke_test = "pass"
   positive acknowledgments, while an explicit conflict from any peer blocks it.
 - **Overlapping shared work:** while another participant's operation is `started` or `in_progress`
   in an overlapping window, and either that operation or this one is shared-impact, the gate says
-  no, even if nobody declared a conflict.
+  no, even if nobody declared a conflict. An operation that takes longer than planned keeps
+  blocking until its owner sets its status to `done`, `failed` or `cancelled`.
 - **Timezones**: `planned.utc` is always required (strict RFC 3339 with explicit offset). Optional
   `planned.local` must agree with that instant in its IANA `planned.timezone`. Announce stores
   the derived local time with its offset, including the correct side of a daylight-saving fold.
