@@ -1,0 +1,37 @@
+name: Feature request
+description: Suggest a new capability or an improvement to coordledger.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before opening a request, please check the open issues and the [roadmap](https://github.com/javadzareei/coordledger/blob/main/ROADMAP.md) so we can keep the
+        discussion in one place.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what makes it hard today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What you would like coordledger to do. A sketch of the API or CLI is welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you like to work on this?
+      options:
+        - "Yes, I would like to open a pull request"
+        - "Maybe, with some guidance"
+        - "No"
+    validations:
+      required: true

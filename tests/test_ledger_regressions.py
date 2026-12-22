@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import subprocess
@@ -1085,3 +1086,16 @@ def test_docs_gaps_python_m_coordledger_and_evidence_service_health(
     assert rc == 0
     ev = json.loads((ledger / "evidence" / f"{op_id}.json").read_text(encoding="utf-8"))
     assert ev["service_health"] == {"api": "healthy", "workers": 3}
+
+
+def test_ledger_locks_only_live_while_in_use(tmp_path: Path) -> None:
+    from coordledger.ops import _PATH_LOCKS, _lock_ledger
+
+    for i in range(20):
+        root = tmp_path / str(i)
+        root.mkdir()
+        with _lock_ledger(root):
+            gc.collect()
+            assert _PATH_LOCKS[root.resolve()].locked()
+    gc.collect()
+    assert not any(key.parent == tmp_path.resolve() for key in _PATH_LOCKS)

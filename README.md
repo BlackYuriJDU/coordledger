@@ -153,10 +153,18 @@ ledger lock. A sequence of separate `gate` and `set-status` calls cannot make an
 When agents work from separate clones, turn on `claim_push = true` in the ledger config (or pass
 `start --push`). `start` then commits the `started` record and pushes it to `claim_remote`
 (default `origin`), on the clone's current branch. The remote is the referee: if another clone
-pushed first, the push is rejected and `start` says NO. An unreachable remote, a push that takes
-longer than 60 seconds, a detached HEAD, a missing remote, or a ledger outside Git also mean NO.
-On NO, the local commit and record are rolled back, so pull, run the gate again, and retry.
-The setting is off by default, so a ledger without a remote works as before.
+pushed first, the push is rejected and `start` says NO. Use one push destination and protect the
+ledger branch against force-pushes and deletion. If a push times out after 60 seconds, `start`
+checks the exact destination branch. It returns YES only when the branch still points to the
+exact claim commit and the other gate checks still pass.
+
+An unconfirmed timeout is not a safe retry: `start` says NO, prints the claim SHA and keeps the
+local `started` record. Do not run the operation. Inspect that SHA and operation on the push
+destination, cancel any abandoned active claim, and reconcile the local record before retrying.
+If a competing remote commit proves the timed-out push could not fast-forward, `start` rolls back
+the local claim as it does for an ordinary rejection. The rollback removes the claim commit or
+nothing: if something else committed in the same clone during the push, `start` leaves history alone
+and prints the claim SHA and how to undo it. The setting is off by default.
 
 ## CLI reference
 
@@ -187,7 +195,8 @@ Common flags (accepted either before or after the subcommand):
 ### Exit codes and `--json` errors
 
 - `0`: command succeeded (for `gate`: `YES`, operation allowed to start).
-- `1`: validation failed, `review` found invalid records, `gate` answered `NO` (including missing
+- `1`: validation failed, `review` found invalid records, `pending` found problems in `ack/`,
+  `gate` answered `NO` (including missing
   or corrupt operation, unknown `--as` heartbeat lookup, or invalid ledger config), or config/I/O
   failure on `validate`/`review`/`gate`.
 - `2`: invalid CLI usage (including invalid `--now`, `--synced-at`, or `--max-sync-age-s` on
@@ -196,6 +205,10 @@ Common flags (accepted either before or after the subcommand):
   someone else's operation).
 - `3`: `ack`, `authorize`, or `set-status` refused because the target operation itself fails schema
   validation.
+
+`pending` still lists operations when it finds invalid acknowledgments. It prints each
+problem as `FAIL <path>: <reason>`. With `--json`, these problems appear in an `errors`
+array alongside `pending`, with a `path` and a list of `errors` for each invalid file.
 
 When `--json` is passed to `validate`, `review`, `gate`, or `pending` and a post-parse error occurs
 (for example an invalid `--now` value or unreadable config), the CLI writes a human-readable message
@@ -239,8 +252,9 @@ smoke_test = "pass"
   reviewed plan. A material change requires renewal of required approvals. Status and evidence
   updates preserve the digest when the plan fields stay the same. The gate ignores optional
   positive acknowledgments, while an explicit conflict from any peer blocks it.
-- **Overlapping shared work:** while another participant's shared-impact operation is `started` or
-  `in_progress` in an overlapping window, the gate says no, even if nobody declared a conflict.
+- **Overlapping shared work:** while another participant's operation is `started` or `in_progress`
+  in an overlapping window, and either that operation or this one is shared-impact, the gate says
+  no, even if nobody declared a conflict.
 - **Timezones**: `planned.utc` is always required (strict RFC 3339 with explicit offset). Optional
   `planned.local` must agree with that instant in its IANA `planned.timezone`. Announce stores
   the derived local time with its offset, including the correct side of a daylight-saving fold.
@@ -281,8 +295,9 @@ smoke_test = "pass"
 - **No built-in commit signature check yet**: coordledger validates `auth/<id>.json` structure and path
   matching, not GPG/SSH Git commit signatures (tracked in [ROADMAP.md](https://github.com/javadzareei/coordledger/blob/main/ROADMAP.md)).
 - **Overlap checks cover `shared` operations only**: `conflicts_with` is enforced when declared,
-  and an active `shared` operation blocks others in an overlapping window. Two `own_project`
-  operations that touch the same thing without a declared conflict are not flagged.
+  and a `shared` operation does not run beside another participant's active operation in an
+  overlapping window. Two `own_project` operations that touch the same thing without a declared
+  conflict are not flagged.
 
 ## Troubleshooting
 
@@ -324,8 +339,16 @@ See [SECURITY.md](https://github.com/javadzareei/coordledger/blob/main/SECURITY.
 
 ## Contributing
 
-See the [good first issues](https://github.com/javadzareei/coordledger/labels/good%20first%20issue)
-and [CONTRIBUTING.md](https://github.com/javadzareei/coordledger/blob/main/CONTRIBUTING.md).
+New here? Pick an issue nobody is working on yet:
+
+- [Good first issues nobody has opened a pull request for yet](https://github.com/javadzareei/coordledger/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22%20-linked%3Apr).
+  Each one names the code to change and how to check the result.
+- [Help wanted](https://github.com/javadzareei/coordledger/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22%20-linked%3Apr): larger tasks. Please comment with your plan before
+  you start.
+
+Comment on the issue before you start so two people don't work on the same change. See
+[CONTRIBUTING.md](https://github.com/javadzareei/coordledger/blob/main/CONTRIBUTING.md) for setup and
+checks. Every merged pull request is credited to its author in the GitHub release notes.
 
 ## AI use
 

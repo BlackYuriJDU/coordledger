@@ -62,14 +62,16 @@ def head_commit(root: str | Path) -> str | None:
 def commit_in_history(root: str | Path, commit: str) -> bool | None:
     """Return whether ``commit`` is ``HEAD`` or one of its ancestors.
 
-    Returns ``None`` when the answer is unknown: Git is missing, ``root`` is not in a work tree,
-    or the repository has no ``HEAD`` yet. Returns ``False`` for a commit the clone does not
-    have at all.
+    Returns ``None`` when the answer is unknown: Git is missing or ``root`` is not in a work tree.
+    Returns ``False`` for a commit the clone does not have at all, including in a repository with
+    no commits yet, whose history holds no commit.
     """
     if not _SHA_RE.fullmatch(commit.lower()):
         return False
-    if head_commit(root) is None:
+    if not in_work_tree(root):
         return None
+    if head_commit(root) is None:
+        return False
     resolved = _git(root, "rev-parse", "--verify", "--quiet", f"{commit.lower()}^{{commit}}")
     if resolved is None:
         return None

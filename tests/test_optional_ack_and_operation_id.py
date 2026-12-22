@@ -72,3 +72,10 @@ def test_optional_ack_does_not_block_an_updated_plan(tmp_path: Path) -> None:
 )
 def test_operation_id_uses_the_utc_calendar_date(planned: str, expected_date: str) -> None:
     assert make_operation_id("agent-a", planned, "demo") == f"agent-a-{expected_date}-demo"
+
+
+def test_operation_id_tidies_truncated_and_short_prefixes() -> None:
+    at = "2026-10-20T00:00:00Z"
+    prefix = "a" * 31
+    assert make_operation_id(prefix + "-b", at, "demo") == f"{prefix}-20261020-demo"
+    assert make_operation_id("x", at, "demo") == "op-x-20261020-demo"

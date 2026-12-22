@@ -240,6 +240,29 @@ def test_full_cli_lifecycle_all_subcommands(
     assert val_payload["checked"] == 5
 
 
+def test_pending_reports_invalid_ack_files(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    ledger = tmp_path / "ledger"
+    rc, _, _ = _run_cli(["init", str(ledger), "--participants", "agent-a,agent-b"], capsys)
+    assert rc == 0
+    ack = ledger / "ack"
+    (ack / "agent-a-20261013-deploy.agent-b.json").write_text("{", encoding="utf-8")
+    (ack / "readme.txt").write_text("stray", encoding="utf-8")
+
+    args = ["pending", "agent-b", "--ledger", str(ledger)]
+    rc, out, _ = _run_cli(args, capsys)
+    assert rc == 1
+    assert "FAIL ack/agent-a-20261013-deploy.agent-b.json: unreadable:" in out
+    assert "FAIL ack/readme.txt: unexpected non-JSON file inside ack/" in out
+
+    rc, out, _ = _run_cli([*args, "--json"], capsys)
+    assert rc == 1
+    payload = json.loads(out)
+    assert payload["pending"] == []
+    assert {error["path"] for error in payload["errors"]} == {
+        "ack/agent-a-20261013-deploy.agent-b.json", "ack/readme.txt"
+    }
+
+
 def test_cli_ownership_and_error_exit_codes(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],

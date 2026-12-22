@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from coordledger import (
+    DEFAULT_KINDS,
     ConfigError,
     LedgerOperationError,
     announce_operation,
@@ -139,6 +140,9 @@ def _side_config(tmp_path: Path, **values: Any) -> Path:
         ({"participants": ["agent-a"]}, "drops participants agent-b"),
         ({"max_sync_age_s": 999_999}, "raises max_sync_age_s"),
         ({"ack_policy": "listed"}, "changes ack_policy"),
+        ({"default_participant": "agent-b"}, "changes default_participant"),
+        ({"participants": ["agent-a", "agent-b", "ghost"]}, "adds participants ghost"),
+        ({"kinds": [*DEFAULT_KINDS, "drop_database"]}, "adds kinds drop_database"),
     ],
 )
 def test_side_config_cannot_weaken_the_ledger(tmp_path: Path, values: dict[str, Any], message: str) -> None:

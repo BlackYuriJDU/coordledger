@@ -546,6 +546,13 @@ def config_weakens(ledger: LedgerConfig, other: LedgerConfig) -> list[str]:
     missing = [p for p in ledger.participants if p not in other.participants]
     if missing:
         problems.append(f"drops participants {', '.join(missing)}")
+    added = [p for p in other.participants if p not in ledger.participants]
+    if added:
+        # An extra participant can be named in requires_ack_from and then ack as itself.
+        problems.append(f"adds participants {', '.join(added)}")
+    added_kinds = [k for k in other.kinds if k not in ledger.kinds]
+    if added_kinds:
+        problems.append(f"adds kinds {', '.join(added_kinds)}")
     if other.max_sync_age_s > ledger.max_sync_age_s:
         problems.append(
             f"raises max_sync_age_s from {ledger.max_sync_age_s} to {other.max_sync_age_s}"
@@ -557,6 +564,13 @@ def config_weakens(ledger: LedgerConfig, other: LedgerConfig) -> list[str]:
         for key, value in wanted.items():
             if key not in have or have[key] != value:
                 problems.append(f"drops or changes prerequisite {kind}.{key}")
+    if other.default_participant != ledger.default_participant:
+        # The gate checks the heartbeat of the default participant when no --as is given, so a
+        # different default can make the gate read a fresher heartbeat than the ledger's own.
+        problems.append(
+            f"changes default_participant from {ledger.default_participant!r} "
+            f"to {other.default_participant!r}"
+        )
     if ledger.claim_push and not other.claim_push:
         problems.append("turns off claim_push")
     elif ledger.claim_push and other.claim_remote != ledger.claim_remote:
@@ -800,6 +814,8 @@ def validate_ack(obj: Any, config: LedgerConfig | None = None) -> list[str]:
 
     if "conflict" in obj and obj["conflict"] is not None and not isinstance(obj["conflict"], str):
         errs.append("conflict must be a string or null")
+    elif isinstance(obj.get("conflict"), str) and not obj["conflict"].strip():
+        errs.append("conflict must not be blank")
 
     if "seen_commit" in obj:
         sc = obj["seen_commit"]
@@ -973,6 +989,12 @@ def _planned_window(record: dict[str, Any]) -> tuple[float, float] | None:
     return (start, end) if math.isfinite(end) else None
 
 
+def _record_check(checks: dict[str, bool], name: str, ok: bool) -> None:
+    if name in checks:
+        raise ValueError(f"duplicate check name: {name}")
+    checks[name] = bool(ok)
+
+
 def evaluate_gate(
     op: Any,
     acks: list[Any],
@@ -999,7 +1021,7 @@ def evaluate_gate(
     waivers: list[str] = []
 
     def check(name: str, ok: bool, detail: str = "") -> None:
-        checks[name] = checks.get(name, True) and bool(ok)
+        _record_check(checks, name, ok)
         if not ok:
             reasons.append(f"{name}: {detail}" if detail else name)
 
@@ -1207,10 +1229,14 @@ def evaluate_gate(
                 continue
             if other_id in declared or op_id in other_declared:
                 active_conflicts.append(other_id)
-            elif other.get("impact_scope") == "shared" and other.get("owner") != op_owner:
-                # Nobody declared a conflict, but another participant is already running a
-                # shared-impact operation. Block when the planned windows overlap, or when the
-                # other window cannot be read (fail closed).
+            elif other.get("owner") != op_owner and "shared" in (
+                op.get("impact_scope"),
+                other.get("impact_scope"),
+            ):
+                # Nobody declared a conflict, but another participant is already running an
+                # operation and one of the two has shared impact. Block when the planned windows
+                # overlap, or when either window cannot be read (fail closed). This is the same
+                # rule ``validate`` applies to two active operations.
                 other_window = _planned_window(other)
                 if (
                     own_window is None
@@ -1236,7 +1262,8 @@ def evaluate_gate(
             check(
                 "no_shared_overlap",
                 False,
-                "another participant's shared-impact operation is active in an overlapping window: "
+                "another participant's operation is active in an overlapping window and one of "
+                "the two has shared impact: "
                 + ", ".join(sorted(shared_overlaps)),
             )
 

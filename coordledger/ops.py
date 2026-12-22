@@ -13,9 +13,9 @@ import json
 import os
 import re
 import stat
-import tempfile
 import threading
 import tomllib
+import weakref
 from collections.abc import Callable, Iterator
 from functools import wraps
 from pathlib import Path
@@ -59,7 +59,8 @@ _TOML_BARE_KEY_RE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
 _INT_LITERAL_RE = re.compile(r"\A(?:0|-?[1-9][0-9]*)\Z")
 
 _PATH_LOCKS_GUARD = threading.Lock()
-_PATH_LOCKS: dict[Path, threading.Lock] = {}
+# Each holder or waiter keeps a strong reference until it leaves _lock_ledger.
+_PATH_LOCKS: weakref.WeakValueDictionary[Path, threading.Lock] = weakref.WeakValueDictionary()
 
 
 class LedgerOperationError(ValueError):
@@ -171,7 +172,7 @@ def _write_text_via_dir_fd(ledger_root: Path, rel: str, payload: str) -> None:
         fd = os.open(
             tmp_name,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            0o600,
+            0o666,
             dir_fd=dir_fd,
         )
         try:
@@ -206,7 +207,9 @@ def _write_text_atomic(ledger_root: Path, rel: str, payload: str) -> str:
         # checks above is refused instead of followed.
         _write_text_via_dir_fd(ledger_root, rel, payload)
         return rel
-    fd, tmp_name = tempfile.mkstemp(prefix=".coordledger-", suffix=".tmp", dir=str(target.parent))
+    tmp_name = target.parent / f".coordledger-{os.urandom(8).hex()}.tmp"
+    tmp_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp_name, tmp_flags, 0o666)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(payload)
@@ -442,7 +445,11 @@ def init_ledger(
 
 
 def make_operation_id(owner: str, utc: str, slug_source: str) -> str:
-    """Build a valid ``<prefix>-<YYYYMMDD>-<slug>`` operation ID from owner, UTC time, and slug."""
+    """Build a valid ``<prefix>-<YYYYMMDD>-<slug>`` operation ID from owner, UTC time, and slug.
+
+    Trim a trailing hyphen after limiting the prefix to 32 characters. A single
+    character gets an op- prefix and an empty owner falls back to op-p.
+    """
     planned = _parse_timestamp_datetime(utc)
     if planned is None:
         raise LedgerOperationError(f"invalid UTC timestamp for operation id: {utc!r}")
@@ -452,7 +459,7 @@ def make_operation_id(owner: str, utc: str, slug_source: str) -> str:
         raise LedgerOperationError(f"UTC timestamp out of range for operation id: {utc!r}") from exc
     date_part = f"{day.year:04d}{day.month:02d}{day.day:02d}"
 
-    prefix = re.sub(r"[^a-z0-9-]+", "-", owner.lower()).strip("-")[:32]
+    prefix = re.sub(r"[^a-z0-9-]+", "-", owner.lower()).strip("-")[:32].rstrip("-")
     if len(prefix) < 2:
         prefix = f"op-{prefix or 'p'}"
 
@@ -932,8 +939,8 @@ def start_operation(
     """Check and claim a ready operation under the local ledger writer lock.
 
     When the ledger sets ``claim_push = true`` (or ``push`` is passed), the ``started`` record is
-    also committed and pushed to ``claim_remote``. A rejected, unreachable or unfinished push
-    turns the answer into NO and rolls the local record and commit back.
+    also committed and pushed to ``claim_remote``. An unverified timeout returns NO and retains
+    the local claim so the operator can reconcile it before retrying.
     """
     root = Path(ledger_root)
     with _lock_ledger(root, require_process_lock=True):
@@ -962,18 +969,38 @@ def start_operation(
             op["updated_at"] = now_iso()
             result["path"] = _write_json_atomic(root, rel, op)
             if target is not None:
-                commit, problem, made = gitclaim.commit_and_push(
-                    target, root / rel, f"coordledger: start {op_id}"
-                )
+                pushed = gitclaim.commit_and_push(target, root / rel, f"coordledger: start {op_id}")
+                problem = pushed.problem
+                if pushed.recovered:
+                    # The original window, heartbeat, or approvals may have expired while
+                    # waiting. The single expected refusal is the status this call just wrote.
+                    fresh = check_gate(root, op_id, config=config, participant=actor)
+                    expected = "status_runnable: status=started"
+                    if fresh["reasons"] != [expected]:
+                        problem = (
+                            f"claim {pushed.commit} reached {target.remote}/{target.branch}, "
+                            "but the gate no longer passes; do not run. "
+                            "Inspect and cancel the abandoned claim before retrying"
+                        )
+                        result["checks"].update(
+                            {
+                                name: passed for name, passed in fresh["checks"].items()
+                                if name != "status_runnable"
+                            }
+                        )
+                        result["reasons"].extend(reason for reason in fresh["reasons"] if reason != expected)
                 if problem is None:
                     result["checks"]["claim_pushed"] = True
                     result["claim"] = {
-                        "remote": target.remote, "branch": target.branch, "commit": commit,
+                        "remote": target.remote, "branch": target.branch, "commit": pushed.commit,
                     }
                 else:
-                    if made:
-                        gitclaim.undo_commit(target, root / rel)
-                    _write_bytes_atomic(root, rel, original)
+                    if pushed.rollback_commit and pushed.commit is not None:
+                        leftover = gitclaim.undo_commit(target, root / rel, pushed.commit)
+                        if leftover is not None:
+                            problem = f"{problem}; {leftover}"
+                    if not pushed.retain_record:
+                        _write_bytes_atomic(root, rel, original)
                     result.pop("path", None)
                     _refuse_claim(result, problem)
         return result

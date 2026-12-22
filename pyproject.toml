@@ -27,13 +27,16 @@ dependencies = []
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
+    "pytest-cov>=5",
     "ruff>=0.6",
+    "jsonschema[format-nongpl]>=4.23",
 ]
 
 [project.urls]
 Homepage = "https://github.com/javadzareei/coordledger"
 Repository = "https://github.com/javadzareei/coordledger"
 Issues = "https://github.com/javadzareei/coordledger/issues"
+Changelog = "https://github.com/javadzareei/coordledger/blob/main/CHANGELOG.md"
 
 [project.scripts]
 coordledger = "coordledger.cli:main"

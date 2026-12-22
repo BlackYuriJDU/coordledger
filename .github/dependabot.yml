@@ -1,0 +1,17 @@
+# Keeps the GitHub Actions in .github/workflows up to date, including actions
+# pinned to a commit SHA, with at most one grouped pull request a week.
+# Major version updates are skipped for now; moving to new majors (for example
+# off Node.js 20) is tracked in an open issue and reviewed by hand.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]

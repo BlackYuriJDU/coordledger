@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-22)
+
+The gate says NO in one more case, and a claim that could not be pushed never touches other work. An operation that overlapped an active one used to pass the gate although `validate` reported it.
+
+- The gate blocks a shared operation while another participant's operation is active in an overlapping window, matching what `validate` reports.
+- `start` never removes another commit when a claim push is refused. If the branch moved during the push, history is left alone and the refusal names the claim commit and how to undo it.
+- Reconcile a timed-out claim push against the exact remote branch before rolling back. If it cannot be verified, refuse execution and retain the local claim with its SHA for operator recovery ([#22](https://github.com/javadzareei/coordledger/issues/22)).
+- New files written by coordledger, including `coordledger.toml` and records, now use the process umask instead of always being 0600: 0644 with umask 022 and 0600 with umask 077.
+- The PyPI page links to the changelog.
+- CI pins every GitHub Action to a commit, checks out without saved credentials, lints the workflows with zizmor and reports test coverage.
+
+## 0.2.1 (2026-12-18)
+
+Documentation and test release. The code is the same as in 0.2.0.
+
+- New tests cover the error cases and ignore rules of `gate.load_acks`, and the refusal and not-found paths of `gate.load_operation`.
+- The README links to open good first issues and help wanted issues. CONTRIBUTING.md and GOVERNANCE.md describe how contributions are recognized: releases credit every pull request author through GitHub's generated release notes, and CONTRIBUTORS.md lists contributors.
+- A weekly Dependabot check keeps the GitHub Actions in the workflows up to date.
+
+## 0.2.0 (2026-12-18)
+
+- Security (GHSA-87r7-pjw4-9fg8, low): an explicit `--config` that allows operation kinds or lists participants that the ledger's own config does not is now refused, like any other change that could relax the gate. Before, `start --config` could start an operation of a kind the ledger forbids, or one whose required acknowledgment came from a participant the ledger does not know.
+- An explicit `--config` that names a different `default_participant` than the ledger config is now refused, like any other change that could relax the gate.
+- Duplicate gate check names now raise an error instead of silently merging their results.
+- In a Git repository with no commits yet, a heartbeat that records a commit now fails `sync_healthy`, because no commit can be in an empty history. Before, the check was skipped there.
 - New opt-in `claim_push = true` ledger setting (and `start --push`, `init --claim-push`): `start` commits the `started` record and pushes it to `claim_remote` (default `origin`). The remote decides who claimed first across clones: a rejected, unreachable or unfinished push means NO and the local claim is rolled back (new check `claim_pushed`). Off by default, so ledgers without a remote are unchanged. Suggested by a reader of the launch article.
 - `gate` and `start` now refuse while another participant's `shared` operation is `started` or `in_progress` in an overlapping planned window, even when nobody declared a conflict (new check `no_shared_overlap`). Suggested by a reader of the launch article.
 - `gate --synced-at` can no longer override a heartbeat that reports a failed sync; it still replaces a missing one.

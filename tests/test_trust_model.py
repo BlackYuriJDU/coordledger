@@ -254,3 +254,35 @@ def test_bundled_schemas_match_the_validator_fields(name: str, fields: frozenset
     schema = load_schema(name)
     assert set(schema["properties"]) == set(fields)
     assert set(schema["required"]) <= set(fields)
+
+
+@pytest.mark.skipif(not HAS_GIT, reason="git is not installed")
+def test_heartbeat_commit_fails_in_a_repository_with_no_commits(tmp_path: Path) -> None:
+    """A clone with no commits has no history, so no recorded commit can be in it."""
+    ledger, op_id = _setup_ready_ledger(tmp_path)
+    assert NOW is not None
+    subprocess.run(["git", "init", "-q", str(ledger)], check=True)
+    assert head_commit(ledger) is None
+    write_heartbeat(ledger, "agent-a", at="2026-10-13T07:34:00Z", commit="abcdef1")
+    assert commit_in_history(ledger, "abcdef1") is False
+    res = check_gate(ledger, op_id, now=NOW)
+    assert not res["ok"]
+    assert any("not in this clone's history" in r for r in res["reasons"])
+
+
+def test_gate_refuses_what_validate_would_flag(tmp_path: Path) -> None:
+    # agent-a's shared reboot is ready while agent-b's own_project migration is running.
+    ledger, op_id = _setup_ready_ledger(tmp_path)
+    other = "agent-b-20261013-migration"
+    _announce_b(ledger, other, impact_scope="own_project")
+    _set_status(ledger, "agent-b", other, "started")
+    write_heartbeat(ledger, "agent-a", at="2026-10-13T07:34:00Z")
+
+    res = check_gate(ledger, op_id, now=NOW)
+    assert not res["ok"]
+    assert res["checks"]["no_shared_overlap"] is False
+
+    # This is the pair validate reports once both are active.
+    _set_status(ledger, "agent-a", op_id, "started")
+    results = dict(validate_ledger(ledger))
+    assert any("active at the same time" in e for e in results[f"ops/agent-a/{op_id}.json"])

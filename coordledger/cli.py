@@ -683,16 +683,26 @@ def _cmd_pending(args: argparse.Namespace) -> int:
         config=cfg,
         include_terminal=args.include_terminal,
     )
+    errors = [
+        {"path": path, "errors": problems}
+        for path, problems in validate_ledger(args.ledger, config=cfg)
+        if problems and (path == "ack" or path.startswith("ack/"))
+    ]
     if args.as_json:
-        print(json.dumps({"participant": participant, "pending": items}, indent=2))
+        payload = {"participant": participant, "pending": items}
+        if errors:
+            payload["errors"] = errors
+        print(json.dumps(payload, indent=2))
     else:
+        for entry in errors:
+            print(f"FAIL {entry['path']}: {'; '.join(entry['errors'])}")
         for item in items:
             suffix = _format_pending_suffix(item)
             print(
                 f"{item['id']}: status={item['status']} acked_by_{participant}={item['acked']} "
                 f"planned={item['planned_utc']}{suffix}"
             )
-    return 0
+    return 1 if errors else 0
 
 
 def _emit_cli_error(args: argparse.Namespace, message: str) -> None:

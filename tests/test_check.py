@@ -11,6 +11,7 @@ import pytest
 from coordledger.check import (
     ConfigError,
     LedgerConfig,
+    _record_check,
     evaluate_gate,
     is_strict_int,
     load_config,
@@ -438,10 +439,9 @@ def test_active_shared_op_of_another_participant_blocks_overlapping_window() -> 
     assert any("agent-b-20261013-migration" in r for r in res["reasons"])
 
 
-def test_shared_overlap_ignores_finished_own_project_same_owner_and_disjoint_ops() -> None:
+def test_shared_overlap_ignores_finished_same_owner_and_disjoint_ops() -> None:
     harmless = [
         _other_shared_op(id="agent-b-20261013-done", status="done"),
-        _other_shared_op(id="agent-b-20261013-local", impact_scope="own_project"),
         _other_shared_op(id="agent-a-20261013-other", owner="agent-a"),
         _other_shared_op(
             id="agent-b-20261013-later",
@@ -451,6 +451,25 @@ def test_shared_overlap_ignores_finished_own_project_same_owner_and_disjoint_ops
     res = run_gate(other_ops=harmless)
     assert res["ok"], res["reasons"]
     assert "no_shared_overlap" not in res["checks"]
+
+
+def test_shared_op_is_blocked_by_another_participants_active_own_project_op() -> None:
+    # validate flags an active pair when either side is shared, so the gate must refuse it too.
+    res = run_gate(other_ops=[_other_shared_op(impact_scope="own_project")])
+    assert not res["ok"]
+    assert res["checks"]["no_shared_overlap"] is False
+    assert any("agent-b-20261013-migration" in r for r in res["reasons"])
+
+
+def test_own_project_ops_of_different_participants_do_not_overlap_block() -> None:
+    op = base_op(impact_scope="own_project")
+    res = run_gate(op=op, other_ops=[_other_shared_op(impact_scope="own_project")])
+    assert res["ok"], res["reasons"]
+    assert "no_shared_overlap" not in res["checks"]
+
+    # Another participant's active shared operation still blocks an own_project one.
+    res_shared = run_gate(op=op, other_ops=[_other_shared_op()])
+    assert res_shared["checks"]["no_shared_overlap"] is False
 
 
 def test_shared_overlap_fails_closed_on_unreadable_other_window() -> None:
@@ -477,3 +496,27 @@ def test_operation_id_can_have_date_like_tokens_in_owner_or_slug() -> None:
         assert op_id == f"{owner}-20261216-{slug}"
         assert not validate_ack(ack_ok(op_id))
     assert validate_ack(ack_ok("agent-20260431-20260229-demo"))
+
+
+def test_ack_conflict_requires_nonblank_text() -> None:
+    from coordledger.check import validate_ack
+
+    ack = {
+        "schema_version": 1,
+        "operation_id": "ab-20260601-deploy",
+        "acker": "agent-b",
+        "ack": False,
+        "at": "2026-06-01T12:00:00Z",
+    }
+    for text in (None, "overlapping deployment"):
+        assert validate_ack({**ack, "conflict": text}) == []
+    for blank in ("", "  \t"):
+        assert "conflict must not be blank" in validate_ack({**ack, "conflict": blank})
+
+
+def test_duplicate_check_does_not_overwrite_the_first_result() -> None:
+    checks: dict[str, bool] = {}
+    _record_check(checks, "sync_fresh", False)
+    with pytest.raises(ValueError, match="duplicate check name: sync_fresh"):
+        _record_check(checks, "sync_fresh", True)
+    assert checks == {"sync_fresh": False}
