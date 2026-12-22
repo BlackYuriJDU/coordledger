@@ -754,6 +754,8 @@ def _cmd_hook(args: argparse.Namespace) -> int:
             config_path=args.config,
         )
         if answer is not None:
+            if sys.stdout is None:  # print() would say nothing, and nobody would see the refusal
+                raise OSError("standard output is closed")
             print(answer, flush=True)
     except Exception as exc:
         print(f"coordledger hook claude-code: {type(exc).__name__}: {exc}", file=sys.stderr)

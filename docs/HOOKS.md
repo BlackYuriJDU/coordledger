@@ -20,7 +20,7 @@ pattern = '(^|[;&|(])\s*(sudo\s+)?(reboot|shutdown|systemctl\s+(restart|stop))\b
 
 [[guard]]
 kind = "deploy"
-pattern = '\bkubectl\s+apply\b|\bterraform\s+apply\b'
+pattern = '\b(kubectl|terraform)\s([^;&|\n]*\s)?apply\b'
 ```
 
 - `kind` is one of the ledger's `kinds`. A matching command needs a started operation of this kind.
@@ -28,6 +28,10 @@ pattern = '\bkubectl\s+apply\b|\bterraform\s+apply\b'
   TOML leaves the backslashes alone. `^` also matches at the start of each line.
 - Decide which mistake is cheaper. `\breboot\b` alone also stops `grep reboot /var/log/syslog`. The first pattern above
   wants the word where a command starts, and so it misses `nohup reboot`.
+- Options can stand between two words. The second pattern allows for that, so it also stops
+  `kubectl --context prod apply` and `terraform -chdir=infra apply`.
+- Two things you need not care about: the hook also reads the command without its `NAME=value` words, so that
+  `cd /srv && DEBUG=1 reboot` matches the first pattern, and it joins lines that end with a backslash.
 - A command that only calls `coordledger` is never guarded, so a title may say "reboot".
 
 Try a pattern before you rely on it:
@@ -36,7 +40,7 @@ Try a pattern before you rely on it:
 $ coordledger hook check --ledger team-ledger --as agent-a --command "cd /srv && sudo reboot"
 coordledger: refused, this command is guarded as service_restart (pattern (^|[;&|(])\s*(sudo\s+)?(reboot|shutdown|systemctl\s+(restart|stop))\b)
 - the command does not name its operation, and agent-a has none of kind service_restart that is ready and inside its window
-Next: announce one with `coordledger announce`, collect the acknowledgments, claim it with `coordledger start`, then run the command again with COORDLEDGER_OP=<operation id> in front of it
+Next: announce one with `coordledger announce`, collect the acknowledgments, claim it with `coordledger start`, then run the command again with COORDLEDGER_OP=<operation id> as its first word
 $ coordledger hook check --ledger team-ledger --as agent-a --command "grep reboot /var/log/syslog"
 coordledger: allowed
 - no guard matches this command
@@ -67,9 +71,10 @@ In `.claude/settings.json` of the project, or in your user settings:
 ```
 
 - Use the full path of the ledger, and of `coordledger` too if it lives in a virtual environment.
+- The matcher `Bash` covers Claude Code's Monitor tool as well, which also runs shell commands.
 - `--as` names the participant. Every agent has its own name and its own settings.
 - **Keep `"onFailure": "block"`.** Without it, Claude Code runs the command when the hook cannot start, for example because
-  `coordledger` is not installed, or when it takes too long. The setting needs
+  `coordledger` is not installed, or when it takes too long, for example because of a slow pattern. The setting needs
   Claude Code 2.1.295 or newer ([hooks reference](https://code.claude.com/docs/en/hooks)).
 - A passed gate does not skip Claude Code's own questions. Its permission rules still decide.
 
@@ -81,7 +86,7 @@ these settings with Claude Code 2.1.356, also with permission checks turned off 
 1. Announce: `coordledger announce --kind deploy ...`, and commit and push the ledger as usual.
 2. Collect what the gate wants: acknowledgments, a person's authorization, a fresh heartbeat, status `ready`.
 3. Claim it: `coordledger start <operation id>`.
-4. Run the command with the operation in front of it:
+4. Run the command with the operation as its first word:
 
    ```bash
    COORDLEDGER_OP=agent-a-20261222-web-deploy kubectl apply -f web.yaml
@@ -92,7 +97,9 @@ these settings with Claude Code 2.1.356, also with permission checks turned off 
 The hook allows the command when the operation belongs to this participant, has the kind of the guard, is started, and
 the gate still finds nothing wrong: the window is open, nobody has objected since, the heartbeat is fresh.
 
-One command names one operation, right at its start. If it matches guards of two kinds, split it. The operation covers
+One command names one operation, and `COORDLEDGER_OP=` has to be its very first word: write
+`COORDLEDGER_OP=<operation id> cd web && ./deploy.sh`, not `cd web && COORDLEDGER_OP=<operation id> ./deploy.sh`. The
+hook refuses a guarded command that sets it anywhere else. If a command matches guards of two kinds, split it. The operation covers
 every command of its kind while it is started and inside its window.
 
 ## Other agents and scripts
@@ -106,7 +113,11 @@ after exit code 0.
 This is a reminder that nobody skips by accident. It is not access control and not a sandbox.
 
 - A pattern reads the text of the command. It does not see what a script, an alias, a variable or an encoded string does.
-- Only tools that the `matcher` names are checked. An MCP server with its own way to run commands needs its own entry.
+- Only tools that the `matcher` names are checked. An MCP server with its own way to run commands needs its own entry,
+  and that works only if its tool takes the command as one text named `command`. The hook blocks every call of a tool
+  that does not, so you notice it at once.
+- It knows the way Bash and similar shells write a command. PowerShell has no `NAME=value` in front of a command, so a
+  guarded command stays refused there.
 - Whoever can change the ledger, the settings or the hook's program can switch it off, and an agent that may write files
   often can. In an organization, Claude Code's
   managed settings can hold the hook, so that project and user settings do not switch it off.
@@ -119,4 +130,5 @@ This is a reminder that nobody skips by accident. It is not access control and n
 | Every shell command is refused | The ledger's config cannot be read, or `--as` is not a participant. The message says which. The agent can still edit files; the shell comes back with a readable config |
 | Nothing is ever refused | `coordledger hook check --command "..."` says whether a guard matches, and whether the config has any |
 | `expected a PreToolUse event` | The hook is registered for another event |
+| `holds no text named command` | The `matcher` names a tool that this hook cannot check. Take it out |
 | It gets in the way too often | Narrow the pattern. To remove the hook, delete its entry from the settings; the guards may stay |

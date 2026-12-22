@@ -42,8 +42,8 @@ coordledger/
   the claim while holding the lock. A deployment spanning multiple checkouts needs an external lease.
 - **`coordledger.hook`** reads guards from the config and calls `check_gate()`. It never writes and
   never raises: an exception would end the hook with an exit code that agents read as "go ahead".
-  What it cannot read, it refuses. Only the operation in front of a command counts, because it is
-  explicit and stands in the agent's transcript.
+  What it cannot read, it refuses. The operation counts only as the first word of a command,
+  where it is explicit and stands in the agent's transcript.
 
 ## Configuration model
 

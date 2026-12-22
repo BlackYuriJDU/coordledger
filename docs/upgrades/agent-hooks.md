@@ -5,8 +5,10 @@ builds on the shared windows view in issue #51 and on the gate fix in pull reque
 
 **Where the result differs from the plan below:**
 
-- A guard is also tried on the command without its leading assignments. Otherwise a pattern that starts with `^` would
-  not see `COORDLEDGER_OP=anything reboot`, and that command would run unchecked.
+- A guard is also tried on the command without any `NAME=value` word, wherever it stands. Otherwise a pattern that wants
+  a word at the start of a command would not see it in `cd /srv && DEBUG=1 reboot`, and that command would run unchecked.
+- `COORDLEDGER_OP=` counts only as the very first word. A guarded command that sets it anywhere else is refused.
+- The hook blocks every tool whose input has no text named `command`, so no tool only looks guarded.
 - A command that only calls `coordledger` is never guarded, so an operation with "reboot" in its title can be announced.
 - An explicit `--config` that drops a guard is refused, like every other weaker setting. The two lists are not merged.
 - An unreadable event ends with exit code 2, on which Claude Code blocks the call.

@@ -151,6 +151,9 @@ def test_an_explicit_config_may_add_guards_but_not_drop_one(tmp_path: Path) -> N
         "COORDLEDGER_AS=agent-a python3 -m coordledger start agent-a-20261013-deploy.sh",
         ".venv/bin/coordledger start agent-a-20261013-deploy.sh",
         "/usr/bin/python3 -m coordledger gate agent-a-20261013-deploy.sh\n",
+        "coordledger announce --title 'kubectl apply for web' \\\n  --kind deploy \\\r\n --service web",
+        "coordledger announce --title 'kubectl apply #12'",
+        "make deploy-image=x",
     ],
 )
 def test_commands_without_a_guard_run(tmp_path: Path, command: str) -> None:
@@ -170,6 +173,28 @@ def test_commands_without_a_guard_run(tmp_path: Path, command: str) -> None:
         # ^ has to see the command behind its assignments, or naming anything would open the guard.
         "FOO=bar reboot",
         "A='b c' B=\"d e\" reboot",
+        "A=$HOME reboot",
+        'A="$HOME/x y" reboot',
+        r"A=b\ c reboot",
+        r'A="b \" c" reboot',
+        "A=${B:-c d} reboot",
+        "A=$(cat a b) reboot",
+        "A=$(cat $(ls -t | (head -1))) reboot",
+        "A=`cat a b` reboot",
+        'A="$(cat "a b")" reboot',
+        "A+=b reboot",
+        "cd /srv && A=b reboot",
+        "cd /srv; A=$HOME B='c d' reboot",
+        "echo hi\nA=b reboot",
+        "(A=b reboot)",
+        # The shell joins these lines, but not the ones after a comment.
+        "kubectl \\\n  apply -f web.yaml",
+        "kubectl \\\r\n  apply -f web.yaml",
+        "kube\\\nctl apply -f web.yaml",
+        "cd /srv && \\\n  A=b \\\n  reboot",
+        "coordledger validate # \\\nreboot",
+        "coordledger validate \\\\\nreboot",
+        "A=$(reboot) coordledger validate",
         "coordledger validate; reboot",
         "coordledger validate\nreboot",
         "coordledger validate $(kubectl apply -f x)",
@@ -207,7 +232,9 @@ def test_a_started_operation_runs(tmp_path: Path) -> None:
     for command in (
         f"COORDLEDGER_OP={OP} kubectl apply -f web.yaml",
         f"COORDLEDGER_OP='{OP}' kubectl apply -f web.yaml && ./deploy.sh",
-        f'STAGE=prod COORDLEDGER_OP="{OP}" ./deploy.sh',
+        f'COORDLEDGER_OP="{OP}" STAGE=$HOME ./deploy.sh',
+        f"COORDLEDGER_OP={OP} \\\n  kubectl \\\n  apply -f web.yaml",
+        f"COORDLEDGER_OP={OP} cd /srv && STAGE=prod ./deploy.sh",
     ):
         decision = ask(root, command)
         assert decision.allow, decision.explain()
@@ -243,7 +270,7 @@ def test_the_answer_without_an_operation_names_the_usable_ones(tmp_path: Path) -
     ready = ask(root, "./deploy.sh")
     assert ready.reasons[0].endswith(f"agent-a could use {OP}")
     assert f"coordledger start {OP} --ledger {root} --as agent-a" in str(ready.next_step)
-    assert str(ready.next_step).endswith(f"COORDLEDGER_OP={OP} in front of it")
+    assert str(ready.next_step).endswith(f"COORDLEDGER_OP={OP} as its first word")
 
     announce(root, "agent-a-20261013-z-started")
     mark_started(root, "agent-a-20261013-z-started")
@@ -324,7 +351,7 @@ def test_one_command_cannot_serve_two_kinds_or_two_operations(tmp_path: Path) ->
     assert not both.allow
     assert "different kinds: service_restart, deploy" in both.reasons[0]
     twice = ask(root, f"COORDLEDGER_OP={OP} COORDLEDGER_OP={OP} ./deploy.sh")
-    assert twice.reasons == ("COORDLEDGER_OP is set more than once",)
+    assert twice.reasons == ("COORDLEDGER_OP counts only as the very first word of the command",)
 
 
 @pytest.mark.parametrize(
@@ -336,12 +363,22 @@ def test_one_command_cannot_serve_two_kinds_or_two_operations(tmp_path: Path) ->
         f"COORDLEDGER_OP={OP}\n./deploy.sh",
         f"COORDLEDGER_OP=$(echo {OP}) ./deploy.sh",
         f"XCOORDLEDGER_OP={OP} ./deploy.sh",
+        # What an agent may write after a refusal. The id in there is not even looked up.
+        f"cd /srv && COORDLEDGER_OP={OP} ./deploy.sh",
+        "cd /srv && COORDLEDGER_OP=nonsense reboot",
+        "cd /srv; COORDLEDGER_OP=x reboot",
+        f"echo hi\nCOORDLEDGER_OP={OP} reboot",
+        f"STAGE=prod COORDLEDGER_OP={OP} ./deploy.sh",
+        f"export COORDLEDGER_OP={OP}; ./deploy.sh",
+        f"COORDLEDGER_OP={OP} ./deploy.sh && COORDLEDGER_OP=x ./deploy.sh",
     ],
 )
 def test_the_operation_has_to_stand_in_front(tmp_path: Path, command: str) -> None:
     root = make_ledger(tmp_path)
     mark_started(root, announce(root))
-    assert not ask(root, command).allow
+    decision = ask(root, command)
+    assert not decision.allow
+    assert decision.reasons == ("COORDLEDGER_OP counts only as the very first word of the command",)
 
 
 # Everything unclear is a no
@@ -410,9 +447,8 @@ def test_claude_code_gets_no_answer_or_a_refusal(tmp_path: Path) -> None:
     assert "\nNext: announce one" in reason
     # Another tool with a command, such as one that watches a log, is looked at as well.
     assert "refused" in answer(root, event("./deploy.sh", tool="Monitor"))
-    read = event()
-    read.update(tool_name="Read", tool_input={"file_path": "deploy.sh"})
-    assert answer(root, read) == ""
+    socket = event(tool="Monitor") | {"tool_input": {"ws": {"url": "wss://example.com"}}}
+    assert answer(root, socket) == ""
 
 
 @pytest.mark.parametrize(
@@ -426,6 +462,10 @@ def test_claude_code_gets_no_answer_or_a_refusal(tmp_path: Path) -> None:
         json.dumps(event(command=None)),
         json.dumps(event(command=["ls"])),
         json.dumps(event() | {"tool_input": None}),
+        # A tool that takes its command in another way must not look guarded.
+        json.dumps(event(tool="mcp__ssh__exec") | {"tool_input": {"cmd": "./deploy.sh"}}),
+        json.dumps(event(tool="Read") | {"tool_input": {"file_path": "deploy.sh"}}),
+        json.dumps(event(tool="Monitor") | {"tool_input": {}}),
         "[" * 100_000,
     ],
 )
@@ -456,6 +496,17 @@ def test_the_command_for_claude_code(
 
     assert run("ls") == ""
     assert json.loads(run("./deploy.sh"))["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_a_refusal_that_cannot_be_printed_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = make_ledger(tmp_path)
+    data = json.dumps(event("./deploy.sh")).encode()
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
+    monkeypatch.setattr(sys, "stdout", None)
+    assert main(["hook", "claude-code", "--ledger", str(root), "--as", "agent-a"]) == 2
+    assert "standard output is closed" in capsys.readouterr().err
 
 
 def test_check_answers_with_its_exit_code(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -493,6 +544,15 @@ def test_a_guard_sees_each_line() -> None:
         "A=x " * 50_000 + ";reboot",
         "/a" * 150_000 + ";reboot",
         "'" * 300_001 + ";reboot",
+        "A=$(" * 75_000 + ";reboot",
+        "A=${" * 75_000 + ";reboot",
+        "A=$(" + "(x" * 75_000 + ";reboot",
+        "A=\"\\" * 75_000 + ";reboot",
+        "A=\"$(" * 75_000 + ";reboot",
+        'A="' + "$(x" * 75_000 + ";reboot",
+        'A="' + "`" * 300_001 + ";reboot",
+        "A" * 300_000 + ";reboot",
+        "coordledger " + "\\\n" * 150_000 + ";reboot",
     ],
 )
 def test_a_very_long_command_takes_no_time(tmp_path: Path, command: str) -> None:

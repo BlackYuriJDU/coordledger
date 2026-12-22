@@ -38,11 +38,24 @@ from coordledger.ops import LedgerOperationError, resolve_participant
 __all__ = ["ENV_OPERATION", "Decision", "claude_code", "decide"]
 
 ENV_OPERATION = "COORDLEDGER_OP"
-_SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
-# NAME=value in front of a command, as long as the value is plain text for the shell too.
+# The operation counts only as the first word, where the shell reads it as plain text.
+_OPERATION = re.compile(rf"""\s*{ENV_OPERATION}=(['"]?)([^\s'"`$();&|<>\\]*)\1(?:[ \t]+|\Z)""")
+# NAME=value anywhere, whatever the value holds. The parts never go back over text they have read,
+# so that a very long command takes no longer than its length.
+_SUBSTITUTION = r"""(?:
+    \$\( (?: [^()] | \( (?: [^()] | \([^()]*\) )*+ \) )*+ \) | \$\{ [^{}]* \} | `[^`]*`
+)"""
+_QUOTED = rf"""(?: \\. | '[^']*' | "(?: [^"\\$`] | \\. | {_SUBSTITUTION} | [$`] )*+" )"""
 _ASSIGNMENT = re.compile(
-    r"""[ \t]*([A-Za-z_][A-Za-z0-9_]*)=((?:'[^']*'|"[^"$`\\]*"|[^\s'"`$();&|<>\\])*)(?:[ \t]+|\Z)"""
+    rf"""
+    (?<![^\s;&|(){{`]) [A-Za-z_][A-Za-z0-9_]* \+? =
+    (?: [^\s'"`$();&|<>\\] | {_QUOTED} | {_SUBSTITUTION} | \$ )*+
+    [ \t]*
+    """,
+    re.VERBOSE | re.DOTALL,
 )
+# A backslash at the end of a line, which the shell takes away together with the line break.
+_CONTINUATION = re.compile(r"\\\r?\n")
 # Characters that can start a second command or a substitution.
 _SHELL_SYNTAX = re.compile(r"[;&|<>()`$\\\n\r]")
 
@@ -80,47 +93,38 @@ class Decision:
         return "\n".join(lines)
 
 
-def _split_command(command: str) -> tuple[list[str], str, str]:
-    """Return the operations a command names, the command without them, and without any assignment."""
-    operations: list[str] = []
-    others: list[str] = []
-    position = 0
-    while found := _ASSIGNMENT.match(command, position):
-        if found[1] == ENV_OPERATION:
-            operations.append(re.sub(r"['\"]", "", found[2]))
-        else:
-            others.append(found[0])
-        position = found.end()
-    rest = command[position:]
-    return operations, "".join(others) + rest, rest
-
-
 def _is_own_command(command: str) -> bool:
     """Say whether ``command`` is one call of coordledger itself and nothing else.
 
     Its arguments may well contain a guarded word, such as the title "reboot the host", and nobody
     could announce or claim if that were refused.
     """
+    # An announcement is often written over several lines. A comment ends with its line, though,
+    # also when that ends with a backslash.
+    if "#" not in command:
+        command = _CONTINUATION.sub("", command)
     command = command.strip()
-    if not command or _SHELL_SYNTAX.search(command):
+    if _SHELL_SYNTAX.search(command):
         return False
-    words = command.split()
+    words = _ASSIGNMENT.sub("", command).split()
+    if not words:
+        return False
     program = words[0].rpartition("/")[2]
     if program in ("python", "python3"):
         return words[1:3] == ["-m", "coordledger"]
     return program == "coordledger"
 
 
-def _matching_guards(config: LedgerConfig, command: str) -> tuple[list[str], tuple[Guard, ...]]:
-    operations, without_operation, bare = _split_command(command)
-    if _is_own_command(bare):
-        return operations, ()
-    # The operation id is left out, since it often contains the guarded word. The bare form is
-    # there for patterns that start with ^.
-    guards = tuple(
-        guard for guard in config.guards if guard.search(without_operation) or guard.search(bare)
+def _matching_guards(config: LedgerConfig, command: str) -> tuple[Guard, ...]:
+    if _is_own_command(command):
+        return ()
+    # Each further form can only make a guard match more. A pattern that wants a word at the start
+    # of a command has to see it behind NAME=value too, or `cd /srv && A=b reboot` would run.
+    joined = _CONTINUATION.sub("", command)
+    forms = dict.fromkeys(
+        form for text in (command, joined) for form in (text, _ASSIGNMENT.sub("", text))
     )
-    return operations, guards
+    return tuple(guard for guard in config.guards if any(guard.search(form) for form in forms))
 
 
 def _own_operations(
@@ -198,7 +202,11 @@ def _decide(
 ) -> Decision:
     config = load_config(root, config_path)
     actor = resolve_participant(config, participant)
-    operations, guards = _matching_guards(config, command)
+    # The operation id is left out, since it often contains the guarded word.
+    named = _OPERATION.match(command)
+    if named:
+        command = command[named.end() :]
+    guards = _matching_guards(config, command)
     if not guards:
         # An agent is let through without a word. `hook check` shows the reason to a person who
         # tries out a pattern.
@@ -215,7 +223,16 @@ def _decide(
             "split it into one command for each operation",
         )
     kind = kinds[0]
-    if not operations:
+    if f"{ENV_OPERATION}=" in command:
+        # Anywhere else it would name nothing: `cd /srv && COORDLEDGER_OP=x reboot`.
+        return _refuse(
+            guards,
+            None,
+            f"{ENV_OPERATION} counts only as the very first word of the command",
+            f"start the command with {ENV_OPERATION}=<operation id> and a space, and do not set it "
+            "anywhere else",
+        )
+    if not named:
         own = _own_operations(root, config, actor, kind, now)
         if own:
             first, started = own[0]
@@ -225,7 +242,7 @@ def _decide(
                 guards,
                 None,
                 f"the command does not name its operation; {actor} could use {names}",
-                f"{claim}run the command again with {ENV_OPERATION}={first} in front of it",
+                f"{claim}run the command again with {ENV_OPERATION}={first} as its first word",
             )
         return _refuse(
             guards,
@@ -233,15 +250,11 @@ def _decide(
             f"the command does not name its operation, and {actor} has none of kind {kind} that is "
             "ready and inside its window",
             "announce one with `coordledger announce`, collect the acknowledgments, claim it with "
-            f"`coordledger start`, then run the command again with {ENV_OPERATION}=<operation id> in "
-            "front of it",
-        )
-    if len(operations) > 1:
-        return _refuse(
-            guards, None, f"{ENV_OPERATION} is set more than once", "name one operation"
+            f"`coordledger start`, then run the command again with {ENV_OPERATION}=<operation id> as "
+            "its first word",
         )
 
-    op_id = operations[0]
+    op_id = named[2]
     op, error = load_operation(root, op_id, config)
     if op is None:
         return _refuse(
@@ -303,9 +316,14 @@ def claude_code(
     tool_input = data.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
     if not isinstance(command, str):
-        if data.get("tool_name") not in _SHELL_TOOLS:
+        if data.get("tool_name") == "Monitor" and isinstance(tool_input, dict) and "ws" in tool_input:
+            # It listens to a web socket instead of running a command.
             return None
-        raise ValueError(f"the {data['tool_name']} call holds no command")
+        # Letting it pass would look like a guarded tool to the person who registered it.
+        raise ValueError(
+            f"the {data.get('tool_name')} call holds no text named command. Register this hook "
+            "only for tools that have one"
+        )
     decision = decide(ledger_root, command, participant=participant, config_path=config_path)
     if decision.allow:
         return None
