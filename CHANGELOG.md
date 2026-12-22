@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.4.0 (2026-12-22)
+
+The gate says NO in more cases where it could not check something. If Git refuses your ledger's clone, for example because another account owns it, add the clone to `safe.directory` before you upgrade. Keep the ledger in a work tree or outside Git, not in a bare repository.
+
+- Security: when Git refuses the ledger's clone, does not answer, cannot read the commit that `HEAD` names or finds no work tree, the gate fails `sync_healthy` with the reason. Before, the heartbeat's commit was not checked in these cases. `heartbeat` stops instead of leaving the commit out. The user's `safe.directory` setting is honoured.
+- Security: Git may not use any transport while coordledger reads the history. Before, a partial clone could make it fetch, which starts the program that the clone's own Git settings name.
+- Security: a `--config` that replaces a prerequisite of `true` with `1`, or `false` with `0`, is refused as weaker. Python treats the two as equal, the gate does not.
+- Operation IDs must contain a real calendar date, so an ID such as `agent-b-20260431-demo` is refused. A ledger that already holds such an ID will now fail the check.
+
 ## 0.3.0 (2026-12-22)
 
 The gate says NO in one more case, and a claim that could not be pushed never touches other work. An operation that overlapped an active one used to pass the gate although `validate` reported it.
