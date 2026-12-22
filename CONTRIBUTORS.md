@@ -16,6 +16,7 @@ Maintainer: [@javadzareei](https://github.com/javadzareei)
   - [#18](https://github.com/javadzareei/coordledger/pull/18) Reject blank conflict text in hand-written acknowledgements
   - [#19](https://github.com/javadzareei/coordledger/pull/19) Trim operation prefixes after truncating the owner
   - [#24](https://github.com/javadzareei/coordledger/pull/24) Release unused per-ledger locks after writers finish
+  - [#20](https://github.com/javadzareei/coordledger/pull/20) Validate the calendar date in operation IDs
 - [@victorhobdev](https://github.com/victorhobdev)
   - [#21](https://github.com/javadzareei/coordledger/pull/21) Report invalid acknowledgment files in pending
   - [#33](https://github.com/javadzareei/coordledger/pull/33) Reject duplicate gate check names
