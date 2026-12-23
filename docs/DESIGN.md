@@ -15,8 +15,9 @@ coordledger/
     heartbeat.schema.json
     evidence.schema.json
   check.py         Pure config parsing, record validators, and evaluate_gate()
-  gate.py          Disk discovery, heartbeat sync lookup, validate_ledger(), check_gate(), find_pending()
+  gate.py          Disk discovery, heartbeat sync lookup, validate_ledger(), check_gate(), find_pending(), list_windows()
   ops.py           Atomic symlink-safe writers (init, heartbeat, announce, ack, authorize, set-status, evidence, review)
+  hook.py          decide() for one shell command of an agent, and the translation for Claude Code
   cli.py           Argument parsing and exit-code mapping for the coordledger CLI
   __main__.py      Supports `python -m coordledger` invocation
 ```
@@ -39,6 +40,10 @@ coordledger/
   advisory `flock` on the ledger directory. All cooperating ledger writers use that same lock.
   The local `start` command requires functioning POSIX `flock`. It checks the gate and writes
   the claim while holding the lock. A deployment spanning multiple checkouts needs an external lease.
+- **`coordledger.hook`** reads guards from the config and calls `check_gate()`. It never writes and
+  never raises: an exception would end the hook with an exit code that agents read as "go ahead".
+  What it cannot read, it refuses. The operation counts only as the first word of a command,
+  where it is explicit and stands in the agent's transcript.
 
 ## Configuration model
 
@@ -61,6 +66,7 @@ Supported keys:
 | `prerequisites` | map[kind, map[str, scalar]] | `{}` | Per-kind key/value prerequisites (`str`, `int`, `bool`, or `null` in JSON; TOML rejects `null`) |
 | `claim_push` | bool | `false` | `start` commits and pushes its claim; a failed push means NO |
 | `claim_remote` | str | `"origin"` | Git remote that claims are pushed to |
+| `guard` | list of `{kind, pattern}` | `[]` | Shell commands that `coordledger hook` refuses without a started operation of `kind`. An explicit `--config` may add guards, not drop one |
 
 On the CLI, `--prereq KEY=VALUE` (and `init --prereq KIND:KEY=VALUE`) coerces bare `true`/`false`
 to booleans, `null` to JSON `null`, and base-10 integer literals to integers; explicit prefixes
@@ -100,6 +106,9 @@ by itself:
 - Because the gate trusts the local clone's `status/<participant>.json` timestamp (or `--synced-at`),
   the wrapper that invokes `coordledger gate` must run `git pull --ff-only` and update the
   heartbeat before calling the gate.
+- A guard matches the text of a shell command. Scripts, aliases, encoded strings and other tools pass
+  it, and whoever can edit the ledger or the agent's settings can remove it. The hook keeps an agent
+  from forgetting the gate, not from working around it.
 
 JSON Schemas describe wire structure. The Python validators also enforce configuration, ledger path
 and identity consistency, known timezones, and operation plan binding at gate time. Legacy approval

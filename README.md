@@ -28,6 +28,8 @@ gate agent-a-20261014-api-deploy: NO
 
 It exits 1. Put `coordledger start` in front of a risky script or agent tool call: it checks the
 gate, claims the operation under a local lock, and refuses on anything missing, stale or corrupt.
+With the [hook for Claude Code](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md) (new in 0.5.0), the
+agent cannot forget it: risky commands are refused until their operation is started.
 No server, no lock daemon, Python 3.11+ standard library only: `pip install coordledger`.
 
 Each participant writes only its own JSON files in a shared Git repository: heartbeats
@@ -162,7 +164,9 @@ An unconfirmed timeout is not a safe retry: `start` says NO, prints the claim SH
 local `started` record. Do not run the operation. Inspect that SHA and operation on the push
 destination, cancel any abandoned active claim, and reconcile the local record before retrying.
 If a competing remote commit proves the timed-out push could not fast-forward, `start` rolls back
-the local claim as it does for an ordinary rejection. The setting is off by default.
+the local claim as it does for an ordinary rejection. The rollback removes the claim commit or
+nothing: if something else committed in the same clone during the push, `start` leaves history alone
+and prints the claim SHA and how to undo it. The setting is off by default.
 
 ## CLI reference
 
@@ -189,11 +193,15 @@ Common flags (accepted either before or after the subcommand):
 | `coordledger gate <op-id> [--now T] [--synced-at T] [--json]` | Inspect the gate (`0` = YES, `1` = NO) |
 | `coordledger start <op-id> --as PARTICIPANT [--push] [--json]` | Check and claim under the local ledger lock, and with `--push` or `claim_push` also commit and push the claim (`0` = claimed, `1` = refused) |
 | `coordledger pending [PARTICIPANT] [--json]` | List operations requiring a participant's ack |
+| `coordledger windows [--from T] [--to T] [--include-terminal] [--json]` | List planned windows by start time and mark overlapping windows that the gate would not run together because one is `shared`; reads only |
+| `coordledger hook claude-code` | Answer Claude Code's `PreToolUse` hook: refuse guarded commands without a started operation, see [HOOKS.md](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md) |
+| `coordledger hook check --command "..." [--json]` | The same answer for one command (`0` = allowed, `1` = refused) |
 
 ### Exit codes and `--json` errors
 
 - `0`: command succeeded (for `gate`: `YES`, operation allowed to start).
 - `1`: validation failed, `review` found invalid records, `pending` found problems in `ack/`,
+  `windows` skipped invalid operation records,
   `gate` answered `NO` (including missing
   or corrupt operation, unknown `--as` heartbeat lookup, or invalid ledger config), or config/I/O
   failure on `validate`/`review`/`gate`.
@@ -201,14 +209,37 @@ Common flags (accepted either before or after the subcommand):
   `gate`), missing/unknown participant or operation on writer commands, symlink rejection, or
   ownership violation (e.g. trying to acknowledge your own operation or update/record evidence for
   someone else's operation).
+- `hook claude-code` ends with `0` whether it refuses or not, since the refusal is in its output, and with `2`
+  when it cannot read the event. Claude Code blocks the command on `2`.
 - `3`: `ack`, `authorize`, or `set-status` refused because the target operation itself fails schema
   validation.
+
+### Planned windows
+
+`windows` shows every announced and started operation by planned start, so a clash is visible
+before anyone announces, not only at the gate:
+
+```console
+$ coordledger windows --ledger "$LEDGER"
+2030-01-01T10:00:00Z  2030-01-01T11:00:00Z  shared       ready         agent-a  service_restart  agent-a-20300101-db  OVERLAPS agent-b-20300101-web
+2030-01-01T10:30:00Z  2030-01-01T10:40:00Z  own_project  proposed      agent-b  service_restart  agent-b-20300101-web  OVERLAPS agent-a-20300101-db
+```
+
+`OVERLAPS` uses the gate's own rule: two operations of different owners, one of them `shared`,
+whose windows overlap (a window that starts the second the other ends counts). An operation that
+is still started after its window stays open until now. `done`, `cancelled`, `failed` and
+`postponed` operations are left out, and with `--include-terminal` they are listed but never
+overlap. Operations that name each other in `conflicts_with` are not marked: the gate refuses those
+whenever the other one is active, whatever its window or scope. `--from` and `--to` keep the
+windows that touch that range. `--json` adds each operation's title, window length and whether it
+runs past its window. `announce` prints the same
+overlaps as a warning on `stderr` and still writes the operation. Nothing here changes the gate.
 
 `pending` still lists operations when it finds invalid acknowledgments. It prints each
 problem as `FAIL <path>: <reason>`. With `--json`, these problems appear in an `errors`
 array alongside `pending`, with a `path` and a list of `errors` for each invalid file.
 
-When `--json` is passed to `validate`, `review`, `gate`, or `pending` and a post-parse error occurs
+When `--json` is passed to `validate`, `review`, `gate`, `pending` or `windows` and a post-parse error occurs
 (for example an invalid `--now` value or unreadable config), the CLI writes a human-readable message
 to `stderr` and emits `{"ok": false, "error": "..."}` to `stdout`. Argument-parser errors from
 `argparse` itself write to `stderr` only and exit `2`.
@@ -233,6 +264,9 @@ backup_verified = "pass"
 smoke_test = "pass"
 ```
 
+- **Guards** (`[[guard]]` with `kind` and `pattern`, needs 0.5.0 or newer for every participant): a shell
+  command that matches the pattern needs a started operation of that kind. Only `coordledger hook` reads them, see
+  [HOOKS.md](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md).
 - **Identity precedence**: `--as` > `COORDLEDGER_AS` environment variable > `default_participant`
   in config (applies uniformly to all writers including `evidence`, as well as `review`, `pending`,
   and `gate` heartbeat lookup, where `gate` falls back to the operation owner if none of the three
@@ -252,7 +286,8 @@ smoke_test = "pass"
   positive acknowledgments, while an explicit conflict from any peer blocks it.
 - **Overlapping shared work:** while another participant's operation is `started` or `in_progress`
   in an overlapping window, and either that operation or this one is shared-impact, the gate says
-  no, even if nobody declared a conflict.
+  no, even if nobody declared a conflict. An operation that takes longer than planned keeps
+  blocking until its owner sets its status to `done`, `failed` or `cancelled`.
 - **Timezones**: `planned.utc` is always required (strict RFC 3339 with explicit offset). Optional
   `planned.local` must agree with that instant in its IANA `planned.timezone`. Announce stores
   the derived local time with its offset, including the correct side of a daylight-saving fold.
@@ -265,6 +300,7 @@ smoke_test = "pass"
 ## Protocol and documentation
 
 - [Protocol specification](https://github.com/javadzareei/coordledger/blob/main/docs/PROTOCOL.md) — layout, lifecycle, monitoring cycle, and gate rules
+- [Hooks](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md) — ask the gate before a risky command, with Claude Code or any other agent
 - [Design and architecture](https://github.com/javadzareei/coordledger/blob/main/docs/DESIGN.md) — module boundaries, invariants, and threat model
 - [Roadmap](https://github.com/javadzareei/coordledger/blob/main/ROADMAP.md) — upcoming milestones and good first issues
 - [Changelog](https://github.com/javadzareei/coordledger/blob/main/CHANGELOG.md)
@@ -317,9 +353,10 @@ smoke_test = "pass"
 `claim_push = true` in `coordledger.toml`): then it runs `git push` to the claim remote and,
 if the push times out, `git ls-remote` and possibly `git fetch` against it. It never runs a shell; its only external
 command is `git`, started with a fixed argument list. Heartbeats use a read-only `git` call
-(without system or global Git config) that records `HEAD` and checks a heartbeat's commit against
-the clone's history; outside a Git clone, or without Git, it is skipped. Claim pushes also commit
-the claim record locally. See [SECURITY.md](SECURITY.md). Path validation ensures
+(without system or global Git config, except your `safe.directory` entries) that records `HEAD` and
+checks a heartbeat's commit against the clone's history; outside a Git clone, or without Git, it is
+skipped, and a clone that Git cannot read fails the check. Claim pushes also commit the claim record
+locally. Path validation ensures
 identifiers cannot traverse outside the ledger root, symlinks inside the ledger root are rejected
 on both reads and writes, JSON parsing rejects duplicate keys and non-standard `NaN`/`Infinity`
 constants, and the gate refuses an invalid operation inventory or invalid acknowledgment, authorization, or heartbeat

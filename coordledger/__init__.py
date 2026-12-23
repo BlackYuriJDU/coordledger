@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.2.1"
+__version__ = "0.5.0"
 
 from coordledger.check import (
     DEFAULT_KINDS,
@@ -15,6 +15,7 @@ from coordledger.check import (
     STATUSES,
     TERMINAL_STATUSES,
     ConfigError,
+    Guard,
     LedgerConfig,
     evaluate_gate,
     is_strict_int,
@@ -65,6 +66,7 @@ __all__ = [
     "DEFAULT_REQUIRE_AUTH_KINDS",
     "ENV_PARTICIPANT",
     "EVIDENCE_RESULTS",
+    "Guard",
     "LedgerConfig",
     "LedgerOperationError",
     "RUNNABLE_STATUS",

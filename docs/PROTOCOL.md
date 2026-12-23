@@ -73,7 +73,10 @@ Finish an active operation before moving it back to a pre-start state. An owner 
    With `claim_push = true` (or `start --push`), `start` also commits only the operation file
    (`coordledger: start <id>`) and pushes that exact commit to the same branch on `claim_remote`.
    Use one push destination and a branch protected against force-pushes and deletion. A rejected
-   push restores the previous local commit and record. A detached HEAD, missing remote, or ledger
+   push restores the previous local commit and record. The branch moves back only while the claim is
+   its last commit (a compare-and-swap); after a commit by another process, `start` restores the
+   record, leaves the claim commit in place and names it, so a person can undo it before the next
+   push. A detached HEAD, missing remote, or ledger
    outside Git makes `start` say NO without pushing. Hooks and signing are skipped for this commit.
    An explicit `--config` cannot turn `claim_push` off or change `claim_remote`.
 
@@ -120,7 +123,15 @@ symlinked, failed, future-dated, or stale heartbeat fails the gate closed.
 work tree (or the value of `--commit`). When the gate reads a heartbeat with a `commit` inside a
 Git work tree, that commit must be `HEAD` or one of its ancestors; a clone reset behind the commit
 it reported, one that never had it, or a repository with no commits yet fails `sync_healthy`.
-Outside Git the commit is not checked.
+Outside Git, or when Git is not installed, the commit is not checked. A clone that Git cannot read
+is not "outside Git": when Git refuses it (for example because it belongs to another account), does
+not answer in time, cannot read the commit `HEAD` names, finds a repository but no work tree at the
+ledger, or reports another error, `sync_healthy` fails with that message, and `coordledger heartbeat`
+stops instead of leaving `commit` out. So keep a ledger either in a work tree or outside Git, not
+in a bare repository. If you trust a clone that belongs to another account, add it to
+`safe.directory` in your own Git configuration; that setting is honoured. Git reads that clone's
+configuration then, but nothing is fetched and no program named in it is run. A repository that uses
+SHA-256 has no commit that fits the ledger format, so its heartbeats have no `commit`.
 
 `--synced-at` replaces a missing heartbeat for diagnostics, but if the participant's heartbeat
 reports `sync_ok: false`, the gate still fails `sync_healthy`.
@@ -169,8 +180,10 @@ reports `sync_ok: false`, the gate still fails `sync_healthy`.
 13. **No overlapping shared operation (`no_shared_overlap`)**: even when nobody declared a
     conflict, the gate refuses while another participant's operation has status `started` or
     `in_progress`, either that operation or this one is `shared`, and the two planned windows
-    overlap. An unreadable window on either operation also blocks. This is the same rule
-    `validate` applies to two active operations.
+    overlap. An operation that is still active after its planned window has not ended, so its
+    window counts as open until now: it keeps blocking until its owner sets its status to `done`,
+    `failed` or `cancelled`. An unreadable window on either operation also blocks. This is the
+    same rule `validate` applies to two active operations.
 
 ## Participant isolation
 

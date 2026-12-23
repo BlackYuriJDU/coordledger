@@ -111,6 +111,58 @@ def test_second_clone_loses_the_race_and_rolls_back(two_clones: tuple[Path, Path
     assert "claim_pushed" not in again["checks"]
 
 
+@pytest.mark.parametrize("moment", ["during_push", "before_the_claim_is_identified"])
+def test_rollback_never_removes_another_commit(
+    two_clones: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, moment: str
+) -> None:
+    """Something else commits in the same clone while a claim that will be refused is under way."""
+    remote, first, second = two_clones
+    assert start_operation(first / "ledger", FIRST, participant="agent-a")["ok"]
+    remote_tip = git(remote, "rev-parse", "main")
+    base = git(second, "rev-parse", "HEAD")
+    bytes_before = op_path(second, "agent-b", SECOND).read_bytes()
+    real_git = gitclaim._git
+    done = False
+
+    def with_a_neighbour(cwd: Path, *args: str, **kwargs: float) -> subprocess.CompletedProcess[str] | None:
+        nonlocal done
+        proc = real_git(cwd, *args, **kwargs)
+        if args[0] == ("push" if moment == "during_push" else "commit") and not done:
+            done = True
+            (second / "notes.txt").write_text("unrelated\n", encoding="utf-8")
+            git(second, "add", "notes.txt")
+            git(second, "commit", "-q", "-m", "unrelated commit", "--", "notes.txt")
+        return proc
+
+    monkeypatch.setattr(gitclaim, "_git", with_a_neighbour)
+    result = start_operation(second / "ledger", SECOND, participant="agent-b")
+
+    assert done and not result["ok"]
+    assert git(second, "log", "--format=%s", f"{base}..HEAD").splitlines() == [
+        "unrelated commit", f"coordledger: start {SECOND}",
+    ]
+    assert git(second, "show", "HEAD:notes.txt") == "unrelated"
+    assert git(remote, "rev-parse", "main") == remote_tip
+    assert op_path(second, "agent-b", SECOND).read_bytes() == bytes_before
+    (reason,) = [r for r in result["reasons"] if r.startswith("claim_pushed: ")]
+    if moment == "during_push":
+        assert git(second, "rev-parse", "HEAD~1") in reason
+    else:
+        assert f"coordledger: start {SECOND}" in reason
+    assert "before the next push" in reason
+
+
+def test_rollback_keeps_other_staged_work(two_clones: tuple[Path, Path, Path]) -> None:
+    _, first, second = two_clones
+    assert start_operation(first / "ledger", FIRST, participant="agent-a")["ok"]
+    head = git(second, "rev-parse", "HEAD")
+    (second / "draft.txt").write_text("staged by someone\n", encoding="utf-8")
+    git(second, "add", "draft.txt")
+    assert not start_operation(second / "ledger", SECOND, participant="agent-b")["ok"]
+    assert git(second, "rev-parse", "HEAD") == head
+    assert git(second, "status", "--porcelain") == "A  draft.txt"
+
+
 def test_unreachable_remote_means_no(two_clones: tuple[Path, Path, Path], tmp_path: Path) -> None:
     _, first, _ = two_clones
     git(first, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
@@ -178,6 +230,24 @@ def test_config_round_trip_and_weakening(tmp_path: Path) -> None:
             parse_config({"participants": ["agent-a"], "claim_remote": bad})
     with pytest.raises(ConfigError, match="claim_push"):
         parse_config({"participants": ["agent-a"], "claim_push": "yes"})
+
+
+@pytest.mark.parametrize(
+    ("ledger_value", "side_value"), [("true", "1"), ("false", "0"), ("1", "true"), ("0", "false")]
+)
+def test_config_weakening_compares_prerequisite_types(
+    tmp_path: Path, ledger_value: str, side_value: str
+) -> None:
+    # In Python True == 1 and False == 0, but the gate tells them apart.
+    text = 'participants = ["agent-a"]\nkinds = ["reboot"]\n[prerequisites.reboot]\ntests_passed = {}\n'
+    (tmp_path / "coordledger.toml").write_text(text.format(ledger_value), encoding="utf-8")
+    side = tmp_path / "side.toml"
+    side.write_text(text.format(side_value), encoding="utf-8")
+    with pytest.raises(ConfigError, match="prerequisite reboot.tests_passed"):
+        load_config(tmp_path, config_path=side)
+
+    side.write_text(text.format(ledger_value), encoding="utf-8")
+    load_config(tmp_path, config_path=side)
 
 
 def test_cli_start_push_reports_the_remote(two_clones: tuple[Path, Path, Path]) -> None:

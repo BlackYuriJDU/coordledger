@@ -2,8 +2,32 @@
 
 ## Unreleased
 
+## 0.5.0 (2026-12-23)
+
+Claude Code can now ask the gate by itself before a risky command, and an operation that runs longer than planned keeps blocking. Before you upgrade, close operations that have ended: a record that somebody forgot to close now blocks the others' overlapping work if either of the two operations is shared. Before you add the first `[[guard]]` to a ledger, update every participant, because 0.4.0 and older stop with `unknown configuration key(s): guard`.
+
+- `coordledger hook claude-code` and `coordledger hook check` refuse shell commands that match a `[[guard]]` in the ledger's config, unless their operation is started and the command names it with `COORDLEDGER_OP=<operation id>` as its first word. [docs/HOOKS.md](docs/HOOKS.md) has the settings to copy and says what a hook cannot stop. Ledgers without guards are not affected.
+- An operation that is still `started` or `in_progress` after its planned window keeps blocking the others' overlapping work if either of the two operations is shared, in the gate and in `validate`, until its owner sets it to `done`, `failed` or `cancelled`. Before, the gate let another participant start while it was still running. `validate` can report two active operations that it accepted before.
+
+## 0.4.0 (2026-12-22)
+
+The gate says NO in more cases where it could not check something. If Git refuses your ledger's clone, for example because another account owns it, add the clone to `safe.directory` before you upgrade. Keep the ledger in a work tree or outside Git, not in a bare repository.
+
+- Security: when Git refuses the ledger's clone, does not answer, cannot read the commit that `HEAD` names or finds no work tree, the gate fails `sync_healthy` with the reason. Before, the heartbeat's commit was not checked in these cases. `heartbeat` stops instead of leaving the commit out. The user's `safe.directory` setting is honoured.
+- Security: Git may not use any transport while coordledger reads the history. Before, a partial clone could make it fetch, which starts the program that the clone's own Git settings name.
+- Security: a `--config` that replaces a prerequisite of `true` with `1`, or `false` with `0`, is refused as weaker. Python treats the two as equal, the gate does not.
+- Operation IDs must contain a real calendar date, so an ID such as `agent-b-20260431-demo` is refused. A ledger that already holds such an ID will now fail the check.
+
+## 0.3.0 (2026-12-22)
+
+The gate says NO in one more case, and a claim that could not be pushed never touches other work. An operation that overlapped an active one used to pass the gate although `validate` reported it.
+
+- The gate blocks a shared operation while another participant's operation is active in an overlapping window, matching what `validate` reports.
+- `start` never removes another commit when a claim push is refused. If the branch moved during the push, history is left alone and the refusal names the claim commit and how to undo it.
 - Reconcile a timed-out claim push against the exact remote branch before rolling back. If it cannot be verified, refuse execution and retain the local claim with its SHA for operator recovery ([#22](https://github.com/javadzareei/coordledger/issues/22)).
 - New files written by coordledger, including `coordledger.toml` and records, now use the process umask instead of always being 0600: 0644 with umask 022 and 0600 with umask 077.
+- The PyPI page links to the changelog.
+- CI pins every GitHub Action to a commit, checks out without saved credentials, lints the workflows with zizmor and reports test coverage.
 
 ## 0.2.1 (2026-12-18)
 

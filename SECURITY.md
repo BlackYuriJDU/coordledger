@@ -38,8 +38,8 @@ directly with a fixed argument list. By default it also makes no network request
      immediately before invoking `coordledger gate`.
    - A heartbeat is self-asserted: coordledger cannot tell whether the pull it reports really
      happened. In a Git work tree it records the clone's `HEAD` commit and the gate fails closed
-     when that commit is not in the clone's history, which catches a heartbeat copied from another
-     clone but not a participant that writes a false one. `--synced-at` cannot override a
+     when that commit is not in the clone's history or Git cannot read the clone, which catches a
+     heartbeat copied from another clone but not a participant that writes a false one. `--synced-at` cannot override a
      heartbeat that reports a failed sync.
 4. **Path traversal, symlinks, and malformed input**:
    - Operation IDs and participant names are restricted to safe lowercase ASCII patterns without

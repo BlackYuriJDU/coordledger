@@ -132,14 +132,46 @@ _CONFIG_FIELDS = frozenset(
         "prerequisites",
         "claim_push",
         "claim_remote",
+        "guard",
     }
 )
+_GUARD_FIELDS = frozenset({"kind", "pattern"})
 _REMOTE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
 _SCHEMA_NAMES = frozenset({"operation", "ack", "auth", "heartbeat", "evidence"})
 
 
 class ConfigError(ValueError):
     """Raised when ledger configuration is missing, unreadable, or invalid."""
+
+
+@dataclass(frozen=True)
+class Guard:
+    """Shell commands that match ``pattern`` need a started operation of ``kind`` (see ``hook.py``).
+
+    The pattern is a Python regular expression that may match anywhere in the command. ``^`` and
+    ``$`` also match at the lines of a command with several lines.
+    """
+
+    kind: str
+    pattern: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, str):
+            raise ConfigError("kind must be a string")
+        if not isinstance(self.pattern, str):
+            raise ConfigError("pattern must be a string")
+        try:
+            matches_empty = self.search("") is not None
+        except (re.error, OverflowError, RecursionError) as exc:
+            raise ConfigError(f"pattern {self.pattern!r} is not a regular expression: {exc}") from exc
+        if matches_empty:
+            raise ConfigError(
+                f"pattern {self.pattern!r} also matches an empty command, so it would guard every command"
+            )
+
+    def search(self, command: str) -> re.Match[str] | None:
+        """Return the first match of the pattern in ``command``."""
+        return re.search(self.pattern, command, re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -155,6 +187,7 @@ class LedgerConfig:
     ack_policy: str = "all"
     claim_push: bool = False
     claim_remote: str = "origin"
+    guards: tuple[Guard, ...] = ()
 
     def __post_init__(self) -> None:
         if self.ack_policy not in ("all", "listed"):
@@ -206,6 +239,11 @@ class LedgerConfig:
                     raise ConfigError(
                         f"prerequisites.{kind}.{req_key} must be a string, integer, boolean, or null"
                     )
+        for number, guard in enumerate(self.guards, start=1):
+            if not isinstance(guard, Guard):
+                raise ConfigError(f"guard {number}: must be a Guard")
+            if guard.kind not in seen_kinds:
+                raise ConfigError(f"guard {number}: kind {guard.kind!r} is not in kinds")
 
 
 def is_strict_int(value: Any) -> bool:
@@ -235,6 +273,24 @@ def _prereq_matches(actual: Any, expected: Any) -> bool:
 def _local_datetime(value: str, zone: ZoneInfo) -> datetime:
     text = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
     return datetime.fromisoformat(text).astimezone(zone)
+
+
+def valid_operation_id(value: str) -> bool:
+    """Check the operation ID shape and its UTC calendar date."""
+    if not ID_RE.fullmatch(value):
+        return False
+    # Both the prefix and the slug may themselves contain date-like tokens.
+    # Try each split that leaves a legal prefix and slug, including adjacent dates.
+    for match in re.finditer(r"-([0-9]{8})(?=-[a-z0-9][a-z0-9-]{1,40}\Z)", value):
+        if not 2 <= match.start() <= 32:
+            continue
+        day = match[1]
+        try:
+            datetime(int(day[:4]), int(day[4:6]), int(day[6:]))
+        except ValueError:
+            continue
+        return True
+    return False
 
 
 def _validate_local_time(planned: dict[str, Any], errs: list[str]) -> None:
@@ -399,6 +455,26 @@ def parse_timestamp(value: Any) -> float | None:
     return ts if math.isfinite(ts) else None
 
 
+def _parse_guards(raw: Any) -> tuple[Guard, ...]:
+    if not isinstance(raw, list):
+        raise ConfigError("guard must be a list of tables, each written as [[guard]]")
+    guards: list[Guard] = []
+    for number, entry in enumerate(raw, start=1):
+        if not isinstance(entry, dict):
+            raise ConfigError(f"guard {number}: must be a table with kind and pattern")
+        unknown = sorted(set(entry) - _GUARD_FIELDS)
+        if unknown:
+            raise ConfigError(f"guard {number}: unknown key(s): {', '.join(unknown)}")
+        missing = sorted(_GUARD_FIELDS - set(entry))
+        if missing:
+            raise ConfigError(f"guard {number}: missing {' and '.join(missing)}")
+        try:
+            guards.append(Guard(kind=entry["kind"], pattern=entry["pattern"]))
+        except ConfigError as exc:
+            raise ConfigError(f"guard {number}: {exc}") from exc
+    return tuple(guards)
+
+
 def parse_config(raw: Any) -> LedgerConfig:
     """Validate and construct a :class:`LedgerConfig` from a parsed TOML or JSON mapping."""
     if not isinstance(raw, dict):
@@ -461,6 +537,7 @@ def parse_config(raw: Any) -> LedgerConfig:
         ack_policy=raw.get("ack_policy", "all"),
         claim_push=raw.get("claim_push", False),
         claim_remote=raw.get("claim_remote", "origin"),
+        guards=_parse_guards(raw.get("guard", [])),
     )
 
 
@@ -544,7 +621,8 @@ def config_weakens(ledger: LedgerConfig, other: LedgerConfig) -> list[str]:
     for kind, wanted in ledger.prerequisites.items():
         have = other.prerequisites.get(kind, {})
         for key, value in wanted.items():
-            if key not in have or have[key] != value:
+            # The gate matches types strictly, and in Python True == 1.
+            if key not in have or not _prereq_matches(have[key], value):
                 problems.append(f"drops or changes prerequisite {kind}.{key}")
     if other.default_participant != ledger.default_participant:
         # The gate checks the heartbeat of the default participant when no --as is given, so a
@@ -557,6 +635,9 @@ def config_weakens(ledger: LedgerConfig, other: LedgerConfig) -> list[str]:
         problems.append("turns off claim_push")
     elif ledger.claim_push and other.claim_remote != ledger.claim_remote:
         problems.append(f"changes claim_remote from {ledger.claim_remote} to {other.claim_remote}")
+    for number, guard in enumerate(ledger.guards, start=1):
+        if guard not in other.guards:
+            problems.append(f"drops or changes guard {number} ({guard.kind})")
     return problems
 
 
@@ -637,7 +718,7 @@ def validate_operation(obj: Any, config: LedgerConfig | None = None) -> list[str
         _req_type(obj, errs, key, typ)
 
     op_id = obj.get("id")
-    if isinstance(op_id, str) and not ID_RE.fullmatch(op_id):
+    if isinstance(op_id, str) and not valid_operation_id(op_id):
         errs.append("id must match <prefix>-<YYYYMMDD>-<slug>")
 
     owner = obj.get("owner")
@@ -720,7 +801,7 @@ def validate_operation(obj: Any, config: LedgerConfig | None = None) -> list[str
 
     if "conflicts_with" in obj:
         cw = obj["conflicts_with"]
-        if not isinstance(cw, list) or not all(isinstance(x, str) and ID_RE.fullmatch(x) for x in cw):
+        if not isinstance(cw, list) or not all(isinstance(x, str) and valid_operation_id(x) for x in cw):
             errs.append("conflicts_with must be a list of valid operation IDs")
         elif len(set(cw)) != len(cw):
             errs.append("conflicts_with must not contain duplicate operation IDs")
@@ -776,7 +857,7 @@ def validate_ack(obj: Any, config: LedgerConfig | None = None) -> list[str]:
 
     _req_type(obj, errs, "operation_id", str)
     op_id = obj.get("operation_id")
-    if isinstance(op_id, str) and not ID_RE.fullmatch(op_id):
+    if isinstance(op_id, str) and not valid_operation_id(op_id):
         errs.append("operation_id must match <prefix>-<YYYYMMDD>-<slug>")
 
     _req_type(obj, errs, "acker", str)
@@ -829,7 +910,7 @@ def validate_auth(obj: Any) -> list[str]:
 
     _req_type(obj, errs, "operation_id", str)
     op_id = obj.get("operation_id")
-    if isinstance(op_id, str) and not ID_RE.fullmatch(op_id):
+    if isinstance(op_id, str) and not valid_operation_id(op_id):
         errs.append("operation_id must match <prefix>-<YYYYMMDD>-<slug>")
 
     if not isinstance(obj.get("owner_authorized"), bool):
@@ -904,7 +985,7 @@ def validate_evidence(obj: Any) -> list[str]:
 
     _req_type(obj, errs, "operation_id", str)
     op_id = obj.get("operation_id")
-    if isinstance(op_id, str) and not ID_RE.fullmatch(op_id):
+    if isinstance(op_id, str) and not valid_operation_id(op_id):
         errs.append("operation_id must match <prefix>-<YYYYMMDD>-<slug>")
 
     _req_type(obj, errs, "at", str)
@@ -969,6 +1050,27 @@ def _planned_window(record: dict[str, Any]) -> tuple[float, float] | None:
         return None
     end = start + window
     return (start, end) if math.isfinite(end) else None
+
+
+def _is_overrunning(record: dict[str, Any], now: float) -> bool:
+    """Tell whether ``record`` is still active although its planned window has ended."""
+    window = _planned_window(record)
+    return record.get("status") in ACTIVE_STATUSES and window is not None and window[1] < now
+
+
+def _shared_windows_overlap(op_a: dict[str, Any], op_b: dict[str, Any], now: float) -> bool:
+    """Tell whether two operations, one of them shared, may run at the same time.
+
+    The gate and ``validate`` both use this rule. An operation that is still active after its
+    planned window has not ended, so its window counts as open until ``now``. A window that
+    cannot be read overlaps everything (fail closed).
+    """
+    win_a, win_b = _planned_window(op_a), _planned_window(op_b)
+    if win_a is None or win_b is None:
+        return True
+    end_a = now if _is_overrunning(op_a, now) else win_a[1]
+    end_b = now if _is_overrunning(op_b, now) else win_b[1]
+    return win_a[0] <= end_b and win_b[0] <= end_a
 
 
 def _record_check(checks: dict[str, bool], name: str, ok: bool) -> None:
@@ -1183,7 +1285,7 @@ def evaluate_gate(
         declared, op_cw_ok = _extract_conflicts_with(op)
         active_conflicts: list[str] = []
         shared_overlaps: list[str] = []
-        own_window = _planned_window(op)
+        overrunning: list[str] = []
         conflict_errors: list[str] = []
         if not op_cw_ok:
             conflict_errors.append("operation conflicts_with must be a list of strings")
@@ -1211,21 +1313,17 @@ def evaluate_gate(
                 continue
             if other_id in declared or op_id in other_declared:
                 active_conflicts.append(other_id)
-            elif other.get("owner") != op_owner and "shared" in (
-                op.get("impact_scope"),
-                other.get("impact_scope"),
+            elif (
+                other.get("owner") != op_owner
+                and "shared" in (op.get("impact_scope"), other.get("impact_scope"))
+                and _shared_windows_overlap(op, other, now)
             ):
                 # Nobody declared a conflict, but another participant is already running an
-                # operation and one of the two has shared impact. Block when the planned windows
-                # overlap, or when either window cannot be read (fail closed). This is the same
-                # rule ``validate`` applies to two active operations.
-                other_window = _planned_window(other)
-                if (
-                    own_window is None
-                    or other_window is None
-                    or (own_window[0] <= other_window[1] and other_window[0] <= own_window[1])
-                ):
-                    shared_overlaps.append(other_id)
+                # operation and one of the two has shared impact. Block when the windows overlap.
+                # This is the same rule ``validate`` applies to two active operations.
+                shared_overlaps.append(other_id)
+                if _is_overrunning(other, now):
+                    overrunning.append(f"{other_id} (owner {other.get('owner')})")
         if declared or active_conflicts or conflict_errors:
             details: list[str] = []
             if active_conflicts:
@@ -1241,13 +1339,17 @@ def evaluate_gate(
             )
 
         if shared_overlaps:
-            check(
-                "no_shared_overlap",
-                False,
+            detail = (
                 "another participant's operation is active in an overlapping window and one of "
-                "the two has shared impact: "
-                + ", ".join(sorted(shared_overlaps)),
+                "the two has shared impact: " + ", ".join(sorted(shared_overlaps))
             )
+            if overrunning:
+                detail += (
+                    "; past its planned window but still marked as active: "
+                    + ", ".join(sorted(overrunning))
+                    + "; its owner sets the status to done, failed or cancelled once it has ended"
+                )
+            check("no_shared_overlap", False, detail)
 
     result: dict[str, Any] = {
         "ok": all(checks.values()) and not reasons,

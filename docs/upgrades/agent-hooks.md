@@ -1,7 +1,19 @@
 # Upgrade plan: drop-in agent hooks (Claude Code first)
 
-Status: planned, help wanted. New idea, not yet on the roadmap. It builds on the shared windows view in
-issue #51 and on the gate fix in pull request #52.
+Status: steps 1 to 5 are built; the guide is [HOOKS.md](../HOOKS.md). Hooks for other agents are welcome. The plan
+builds on the shared windows view in issue #51 and on the gate fix in pull request #52.
+
+**Where the result differs from the plan below:**
+
+- A guard is also tried on the command without any `NAME=value` word, wherever it stands. Otherwise a pattern that wants
+  a word at the start of a command would not see it in `cd /srv && DEBUG=1 reboot`, and that command would run unchecked.
+- `COORDLEDGER_OP=` counts only as the very first word. A guarded command that sets it anywhere else is refused.
+- The hook blocks every tool whose input has no text named `command`, so no tool only looks guarded.
+- A command that only calls `coordledger` is never guarded, so an operation with "reboot" in its title can be announced.
+- An explicit `--config` that drops a guard is refused, like every other weaker setting. The two lists are not merged.
+- An unreadable event ends with exit code 2, on which Claude Code blocks the call.
+- The example ledger has no guard, because 0.4.0 and older stop at the unknown key. HOOKS.md has guards to copy.
+- The settings contain `"onFailure": "block"`. Without it, Claude Code runs the command when the hook cannot start.
 
 ## Why
 
