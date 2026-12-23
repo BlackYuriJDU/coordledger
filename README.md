@@ -193,6 +193,7 @@ Common flags (accepted either before or after the subcommand):
 | `coordledger gate <op-id> [--now T] [--synced-at T] [--json]` | Inspect the gate (`0` = YES, `1` = NO) |
 | `coordledger start <op-id> --as PARTICIPANT [--push] [--json]` | Check and claim under the local ledger lock, and with `--push` or `claim_push` also commit and push the claim (`0` = claimed, `1` = refused) |
 | `coordledger pending [PARTICIPANT] [--json]` | List operations requiring a participant's ack |
+| `coordledger windows [--from T] [--to T] [--include-terminal] [--json]` | List planned windows by start time and mark the ones the gate would not run together; reads only |
 | `coordledger hook claude-code` | Answer Claude Code's `PreToolUse` hook: refuse guarded commands without a started operation, see [HOOKS.md](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md) |
 | `coordledger hook check --command "..." [--json]` | The same answer for one command (`0` = allowed, `1` = refused) |
 
@@ -200,6 +201,7 @@ Common flags (accepted either before or after the subcommand):
 
 - `0`: command succeeded (for `gate`: `YES`, operation allowed to start).
 - `1`: validation failed, `review` found invalid records, `pending` found problems in `ack/`,
+  `windows` skipped invalid operation records,
   `gate` answered `NO` (including missing
   or corrupt operation, unknown `--as` heartbeat lookup, or invalid ledger config), or config/I/O
   failure on `validate`/`review`/`gate`.
@@ -212,11 +214,30 @@ Common flags (accepted either before or after the subcommand):
 - `3`: `ack`, `authorize`, or `set-status` refused because the target operation itself fails schema
   validation.
 
+### Planned windows
+
+`windows` shows every announced and started operation by planned start, so a clash is visible
+before anyone announces, not only at the gate:
+
+```console
+$ coordledger windows --ledger "$LEDGER"
+2030-01-01T10:00:00Z  2030-01-01T11:00:00Z  shared       ready         agent-a  service_restart  agent-a-20300101-db  OVERLAPS agent-b-20300101-web
+2030-01-01T10:30:00Z  2030-01-01T10:40:00Z  own_project  proposed      agent-b  service_restart  agent-b-20300101-web  OVERLAPS agent-a-20300101-db
+```
+
+`OVERLAPS` uses the gate's own rule: two operations of different owners, one of them `shared`,
+whose windows overlap (a window that starts the second the other ends counts). An operation that
+is still started after its window stays open until now. `done`, `cancelled`, `failed` and
+`postponed` operations are left out, and with `--include-terminal` they are listed but never
+overlap. `--from` and `--to` keep the windows that touch that range. `--json` adds each
+operation's title, window length and whether it runs past its window. `announce` prints the same
+overlaps as a warning on `stderr` and still writes the operation. Nothing here changes the gate.
+
 `pending` still lists operations when it finds invalid acknowledgments. It prints each
 problem as `FAIL <path>: <reason>`. With `--json`, these problems appear in an `errors`
 array alongside `pending`, with a `path` and a list of `errors` for each invalid file.
 
-When `--json` is passed to `validate`, `review`, `gate`, or `pending` and a post-parse error occurs
+When `--json` is passed to `validate`, `review`, `gate`, `pending` or `windows` and a post-parse error occurs
 (for example an invalid `--now` value or unreadable config), the CLI writes a human-readable message
 to `stderr` and emits `{"ok": false, "error": "..."}` to `stdout`. Argument-parser errors from
 `argparse` itself write to `stderr` only and exit `2`.

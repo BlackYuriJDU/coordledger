@@ -15,7 +15,7 @@ coordledger/
     heartbeat.schema.json
     evidence.schema.json
   check.py         Pure config parsing, record validators, and evaluate_gate()
-  gate.py          Disk discovery, heartbeat sync lookup, validate_ledger(), check_gate(), find_pending()
+  gate.py          Disk discovery, heartbeat sync lookup, validate_ledger(), check_gate(), find_pending(), list_windows()
   ops.py           Atomic symlink-safe writers (init, heartbeat, announce, ack, authorize, set-status, evidence, review)
   hook.py          decide() for one shell command of an agent, and the translation for Claude Code
   cli.py           Argument parsing and exit-code mapping for the coordledger CLI

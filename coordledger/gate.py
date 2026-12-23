@@ -22,6 +22,7 @@ from coordledger.check import (
     _approval_plan_error,
     _extract_conflicts_with,
     _is_overrunning,
+    _planned_window,
     _required_ackers,
     _shared_windows_overlap,
     evaluate_gate,
@@ -989,3 +990,88 @@ def find_pending(
         )
 
     return pending
+
+
+# Statuses whose planned window no longer holds: listed only on request, never overlapping.
+_NOT_PLANNED_STATUSES = frozenset(TERMINAL_STATUSES | {"postponed"})
+
+
+def _iso_utc(epoch: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def list_windows(
+    ledger_root: str | Path,
+    *,
+    config: LedgerConfig | None = None,
+    config_path: str | Path | None = None,
+    now: float | None = None,
+    start: float | None = None,
+    end: float | None = None,
+    include_terminal: bool = False,
+) -> tuple[list[dict[str, Any]], list[tuple[str, list[str]]]]:
+    """List announced and started operations by planned start and mark overlapping windows.
+
+    Returns ``(windows, invalid)``. Each window names the operation, its owner, kind, title,
+    impact scope, status, planned start and end, and ``overlaps``: the IDs of other operations
+    that the gate would not let run at the same time because one of the two has ``shared``
+    impact and their windows overlap. That is the gate's own rule applied ahead of time to every
+    operation whose window still holds (not ``done``, ``cancelled``, ``failed`` or
+    ``postponed``), between different owners; a declared ``conflicts_with`` is not repeated
+    here. ``start`` and ``end`` (UTC epoch seconds) keep only windows that touch that range.
+    Terminal and postponed operations are left out unless ``include_terminal`` is true, and
+    then they never overlap anything. Invalid operation records are skipped and returned in
+    ``invalid``. Nothing is written: the gate's answer does not change.
+    """
+    root = Path(ledger_root)
+    cfg = config if config is not None else load_config(root, config_path=config_path)
+    when = time.time() if now is None else now
+    entries, results = _validate_ops(root, cfg)
+    invalid = [(rel, errs) for rel, errs in results if errs]
+    bad = {rel for rel, _ in invalid}
+    valid: list[tuple[dict[str, Any], tuple[float, float]]] = []
+    for owner, stem, op in entries:
+        win = _planned_window(op)
+        if f"ops/{owner}/{stem}.json" not in bad and win is not None:
+            valid.append((op, win))
+    planned = [op for op, _ in valid if op.get("status") not in _NOT_PLANNED_STATUSES]
+
+    overlaps: dict[str, list[str]] = {op["id"]: [] for op in planned}
+    for i, op_a in enumerate(planned):
+        for op_b in planned[i + 1:]:
+            if op_a.get("owner") == op_b.get("owner"):
+                continue
+            if "shared" not in (op_a.get("impact_scope"), op_b.get("impact_scope")):
+                continue
+            if _shared_windows_overlap(op_a, op_b, when):
+                overlaps[op_a["id"]].append(op_b["id"])
+                overlaps[op_b["id"]].append(op_a["id"])
+
+    windows: list[dict[str, Any]] = []
+    for op, win in valid:
+        status = op.get("status")
+        if not include_terminal and status in _NOT_PLANNED_STATUSES:
+            continue
+        overrunning = _is_overrunning(op, when)
+        shown_end = when if overrunning else win[1]
+        if start is not None and shown_end < start:
+            continue
+        if end is not None and win[0] > end:
+            continue
+        windows.append(
+            {
+                "id": op["id"],
+                "owner": op.get("owner"),
+                "kind": op.get("kind"),
+                "title": op.get("title"),
+                "impact_scope": op.get("impact_scope"),
+                "status": status,
+                "start": _iso_utc(win[0]),
+                "end": _iso_utc(win[1]),
+                "window_s": op["planned"]["window_s"],
+                "overrunning": overrunning,
+                "overlaps": sorted(overlaps.get(op["id"], [])),
+            }
+        )
+    windows.sort(key=lambda w: (w["start"], w["end"], w["id"]))
+    return windows, invalid
