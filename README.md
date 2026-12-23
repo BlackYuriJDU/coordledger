@@ -28,7 +28,7 @@ gate agent-a-20261014-api-deploy: NO
 
 It exits 1. Put `coordledger start` in front of a risky script or agent tool call: it checks the
 gate, claims the operation under a local lock, and refuses on anything missing, stale or corrupt.
-With the [hook for Claude Code](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md) (after 0.4.0), the
+With the [hook for Claude Code](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md) (new in 0.5.0), the
 agent cannot forget it: risky commands are refused until their operation is started.
 No server, no lock daemon, Python 3.11+ standard library only: `pip install coordledger`.
 
@@ -241,7 +241,7 @@ backup_verified = "pass"
 smoke_test = "pass"
 ```
 
-- **Guards** (`[[guard]]` with `kind` and `pattern`, needs a version after 0.4.0 for every participant): a shell
+- **Guards** (`[[guard]]` with `kind` and `pattern`, needs 0.5.0 or newer for every participant): a shell
   command that matches the pattern needs a started operation of that kind. Only `coordledger hook` reads them, see
   [HOOKS.md](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md).
 - **Identity precedence**: `--as` > `COORDLEDGER_AS` environment variable > `default_participant`

@@ -1,6 +1,6 @@
 # Hooks: ask the gate before a risky command
 
-> The guards and `coordledger hook` need a version after 0.4.0. Update **every** participant before you add a guard:
+> The guards and `coordledger hook` are new in 0.5.0. Update **every** participant before you add a guard:
 > 0.4.0 and older stop with `unknown configuration key(s): guard`.
 
 An agent can forget to ask the gate. A hook cannot: the agent's program runs it before every shell command. You list the
