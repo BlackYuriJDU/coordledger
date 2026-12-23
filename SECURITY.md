@@ -14,10 +14,12 @@ directly with a fixed argument list. By default it also makes no network request
   the clone does not have.
 - **Local `git` calls**: heartbeats run `git rev-parse` and `git merge-base` to record `HEAD` and
   check a heartbeat's commit against the clone's history, and claim pushes also run `git add`,
-  `git commit` and `git reset` on the claim record, plus read-only calls that inspect the branch,
-  the remote's URL and commits. Heartbeat calls ignore system and global Git
-  config; claim-push calls run with Git hooks and `core.fsmonitor` disabled. Outside a Git clone,
-  or without Git, the heartbeat check is skipped.
+  `git commit` and `git reset` on the claim record, `git update-ref` to drop a claim commit the
+  remote refused, and read-only calls that inspect the branch, the remote's URL and commits.
+  Heartbeat calls ignore system and global Git config, except your own `safe.directory` entries
+  (read only when Git refuses a clone that belongs to another account); claim-push calls run with
+  Git hooks, `core.fsmonitor`, commit signing and the `ext::` transport disabled. Outside a Git
+  clone, or without Git, the heartbeat check is skipped; a clone that Git cannot read fails it.
 
 ### Security boundaries to keep in mind
 
