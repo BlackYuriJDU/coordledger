@@ -278,3 +278,12 @@ def test_list_windows_function_matches_the_command(
     windows, invalid = list_windows(ledger)
     assert invalid == []
     assert windows == _windows_json(ledger, capsys)["windows"]
+
+
+def test_announce_says_when_an_invalid_record_was_not_compared(
+    ledger: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (ledger / "ops" / "agent-b").mkdir(exist_ok=True)
+    (ledger / "ops" / "agent-b" / "agent-b-20300101-broken.json").write_text("{", encoding="utf-8")
+    _, err = _announce(ledger, capsys, "agent-a", "first", "2030-01-01T10:00:00Z", 600)
+    assert err == "warning: 1 invalid operation record was not compared; run validate\n"

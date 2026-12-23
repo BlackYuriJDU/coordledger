@@ -193,7 +193,7 @@ Common flags (accepted either before or after the subcommand):
 | `coordledger gate <op-id> [--now T] [--synced-at T] [--json]` | Inspect the gate (`0` = YES, `1` = NO) |
 | `coordledger start <op-id> --as PARTICIPANT [--push] [--json]` | Check and claim under the local ledger lock, and with `--push` or `claim_push` also commit and push the claim (`0` = claimed, `1` = refused) |
 | `coordledger pending [PARTICIPANT] [--json]` | List operations requiring a participant's ack |
-| `coordledger windows [--from T] [--to T] [--include-terminal] [--json]` | List planned windows by start time and mark the ones the gate would not run together; reads only |
+| `coordledger windows [--from T] [--to T] [--include-terminal] [--json]` | List planned windows by start time and mark overlapping windows that the gate would not run together because one is `shared`; reads only |
 | `coordledger hook claude-code` | Answer Claude Code's `PreToolUse` hook: refuse guarded commands without a started operation, see [HOOKS.md](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md) |
 | `coordledger hook check --command "..." [--json]` | The same answer for one command (`0` = allowed, `1` = refused) |
 
@@ -229,8 +229,10 @@ $ coordledger windows --ledger "$LEDGER"
 whose windows overlap (a window that starts the second the other ends counts). An operation that
 is still started after its window stays open until now. `done`, `cancelled`, `failed` and
 `postponed` operations are left out, and with `--include-terminal` they are listed but never
-overlap. `--from` and `--to` keep the windows that touch that range. `--json` adds each
-operation's title, window length and whether it runs past its window. `announce` prints the same
+overlap. Operations that name each other in `conflicts_with` are not marked: the gate refuses those
+whenever the other one is active, whatever its window or scope. `--from` and `--to` keep the
+windows that touch that range. `--json` adds each operation's title, window length and whether it
+runs past its window. `announce` prints the same
 overlaps as a warning on `stderr` and still writes the operation. Nothing here changes the gate.
 
 `pending` still lists operations when it finds invalid acknowledgments. It prints each

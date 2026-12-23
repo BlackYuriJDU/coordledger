@@ -550,10 +550,17 @@ def _warn_about_overlaps(ledger: str, rel: str, cfg: Any) -> None:
     """Name the operations whose windows clash with a new one; a warning, never a refusal."""
     op_id = rel.rsplit("/", 1)[-1].removesuffix(".json")
     try:
-        windows, _ = list_windows(ledger, config=cfg)
+        windows, invalid = list_windows(ledger, config=cfg)
     except (ConfigError, OSError, ValueError) as exc:
         print(f"warning: could not compare windows: {exc}", file=sys.stderr)
         return
+    if invalid:
+        count = len(invalid)
+        print(
+            f"warning: {count} invalid operation record{'s' if count != 1 else ''} "
+            f"{'were' if count != 1 else 'was'} not compared; run validate",
+            file=sys.stderr,
+        )
     by_id = {w["id"]: w for w in windows}
     for other_id in by_id.get(op_id, {}).get("overlaps", []):
         other = by_id[other_id]
