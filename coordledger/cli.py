@@ -2,7 +2,7 @@
 
 Provides subcommands for initializing a ledger, recording heartbeats, announcing
 operations, writing peer acknowledgments and human authorizations, updating status,
-recording evidence, reviewing pending work, validating all records, running the
+recording evidence, reviewing pending work, listing planned windows, validating all records, running the
 fail-closed execution gate, and answering the hooks of coding agents.
 """
 
@@ -23,7 +23,13 @@ from coordledger.check import (
     ConfigError,
     load_config,
 )
-from coordledger.gate import check_gate, find_pending, parse_time_arg, validate_ledger
+from coordledger.gate import (
+    check_gate,
+    find_pending,
+    list_windows,
+    parse_time_arg,
+    validate_ledger,
+)
 from coordledger.gitinfo import GitCheckError, head_commit
 from coordledger.hook import ENV_OPERATION, claude_code, decide
 from coordledger.ops import (
@@ -400,6 +406,30 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_pend.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output")
 
+    p_win = sub.add_parser(
+        "windows",
+        parents=[common],
+        help="List planned windows by start time and mark the ones that overlap (reads only)",
+    )
+    p_win.add_argument(
+        "--from", dest="range_from", default=None,
+        help="Only windows that end at or after this time (epoch seconds or ISO-8601 UTC)",
+    )
+    p_win.add_argument(
+        "--to", dest="range_to", default=None,
+        help="Only windows that start at or before this time (epoch seconds or ISO-8601 UTC)",
+    )
+    p_win.add_argument(
+        "--now", default=None,
+        help="Time that decides which active operations run past their window (default: now)",
+    )
+    p_win.add_argument(
+        "--include-terminal",
+        action="store_true",
+        help="Also list done, cancelled, failed and postponed operations (they never overlap)",
+    )
+    p_win.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output")
+
     p_hook = sub.add_parser(
         "hook", help="Say whether a guarded shell command may run, for hooks of coding agents"
     )
@@ -512,7 +542,34 @@ def _cmd_announce(args: argparse.Namespace) -> int:
         config=cfg,
     )
     print(rel)
+    _warn_about_overlaps(args.ledger, rel, cfg)
     return 0
+
+
+def _warn_about_overlaps(ledger: str, rel: str, cfg: Any) -> None:
+    """Name the operations whose windows clash with a new one; a warning, never a refusal."""
+    op_id = rel.rsplit("/", 1)[-1].removesuffix(".json")
+    try:
+        windows, invalid = list_windows(ledger, config=cfg)
+    except (ConfigError, OSError, ValueError) as exc:
+        print(f"warning: could not compare windows: {exc}", file=sys.stderr)
+        return
+    if invalid:
+        count = len(invalid)
+        print(
+            f"warning: {count} invalid operation record{'s' if count != 1 else ''} "
+            f"{'were' if count != 1 else 'was'} not compared; run validate",
+            file=sys.stderr,
+        )
+    by_id = {w["id"]: w for w in windows}
+    for other_id in by_id.get(op_id, {}).get("overlaps", []):
+        other = by_id[other_id]
+        print(
+            f"warning: the window overlaps {other_id} (owner {other['owner']}, "
+            f"{other['impact_scope']}, {other['status']}, {other['start']} to {other['end']}); "
+            "the gate will not run the two at the same time",
+            file=sys.stderr,
+        )
 
 
 def _cmd_ack(args: argparse.Namespace) -> int:
@@ -738,6 +795,49 @@ def _cmd_pending(args: argparse.Namespace) -> int:
     return 1 if errors else 0
 
 
+def _cmd_windows(args: argparse.Namespace) -> int:
+    try:
+        now_val = parse_time_arg(args.now) if args.now is not None else None
+        start = parse_time_arg(args.range_from) if args.range_from is not None else None
+        end = parse_time_arg(args.range_to) if args.range_to is not None else None
+    except ValueError as exc:
+        raise LedgerOperationError(str(exc), exit_code=2) from exc
+    if start is not None and end is not None and end < start:
+        raise LedgerOperationError("--to is earlier than --from", exit_code=2)
+    cfg = load_config(args.ledger, config_path=args.config)
+    windows, invalid = list_windows(
+        args.ledger,
+        config=cfg,
+        now=now_val,
+        start=start,
+        end=end,
+        include_terminal=args.include_terminal,
+    )
+    if args.as_json:
+        payload: dict[str, Any] = {
+            "windows": windows,
+            "overlapping": sum(1 for w in windows if w["overlaps"]),
+        }
+        if invalid:
+            payload["errors"] = [{"path": rel, "errors": errs} for rel, errs in invalid]
+        print(json.dumps(payload, indent=2))
+    else:
+        for rel, errs in invalid:
+            print(f"FAIL {rel}: {'; '.join(errs)}")
+        for w in windows:
+            late = " (running past its window)" if w["overrunning"] else ""
+            line = (
+                f"{w['start']}  {w['end']}  {w['impact_scope']:<11}  {w['status']:<12}  "
+                f"{w['owner']}  {w['kind']}  {w['id']}{late}"
+            )
+            if w["overlaps"]:
+                line += f"  OVERLAPS {', '.join(w['overlaps'])}"
+            print(line)
+        if not windows:
+            print("no planned windows")
+    return 1 if invalid else 0
+
+
 def _cmd_hook(args: argparse.Namespace) -> int:
     if args.hook_cmd == "check":
         decision = decide(
@@ -787,6 +887,7 @@ def main(argv: list[str] | None = None) -> int:
         "gate": _cmd_gate,
         "start": _cmd_start,
         "pending": _cmd_pending,
+        "windows": _cmd_windows,
         "hook": _cmd_hook,
     }
     try:
