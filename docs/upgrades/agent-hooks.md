@@ -12,7 +12,7 @@ builds on the shared windows view in issue #51 and on the gate fix in pull reque
 - A command that only calls `coordledger` is never guarded, so an operation with "reboot" in its title can be announced.
 - An explicit `--config` that drops a guard is refused, like every other weaker setting. The two lists are not merged.
 - An unreadable event ends with exit code 2, on which Claude Code blocks the call.
-- The example ledger has no guard yet, because release 0.4.0 stops at the unknown key. It can get one with the next release.
+- The example ledger has no guard, because 0.4.0 and older stop at the unknown key. HOOKS.md has guards to copy.
 - The settings contain `"onFailure": "block"`. Without it, Claude Code runs the command when the hook cannot start.
 
 ## Why
