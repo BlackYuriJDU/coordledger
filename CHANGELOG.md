@@ -4,10 +4,10 @@
 
 ## 0.5.0 (2026-12-23)
 
-Claude Code can now ask the gate by itself before a risky command, and an operation that runs longer than planned keeps blocking. Before you upgrade, close operations that have ended: a record that somebody forgot to close now blocks overlapping shared work of the others. Before you add the first `[[guard]]` to a ledger, update every participant, because 0.4.0 and older stop with `unknown configuration key(s): guard`.
+Claude Code can now ask the gate by itself before a risky command, and an operation that runs longer than planned keeps blocking. Before you upgrade, close operations that have ended: a record that somebody forgot to close now blocks the others' overlapping work if either of the two operations is shared. Before you add the first `[[guard]]` to a ledger, update every participant, because 0.4.0 and older stop with `unknown configuration key(s): guard`.
 
-- `coordledger hook claude-code` and `coordledger hook check` refuse shell commands that match a `[[guard]]` in the ledger's config until their operation is started. [docs/HOOKS.md](docs/HOOKS.md) has the settings to copy and says what a hook cannot stop. Ledgers without guards are not affected.
-- An operation that is still `started` or `in_progress` after its planned window keeps blocking overlapping shared work, in the gate and in `validate`, until its owner sets it to `done`, `failed` or `cancelled`. Before, the gate let another participant start while it was still running. `validate` can report two active operations that it accepted before.
+- `coordledger hook claude-code` and `coordledger hook check` refuse shell commands that match a `[[guard]]` in the ledger's config, unless their operation is started and the command names it with `COORDLEDGER_OP=<operation id>` as its first word. [docs/HOOKS.md](docs/HOOKS.md) has the settings to copy and says what a hook cannot stop. Ledgers without guards are not affected.
+- An operation that is still `started` or `in_progress` after its planned window keeps blocking the others' overlapping work if either of the two operations is shared, in the gate and in `validate`, until its owner sets it to `done`, `failed` or `cancelled`. Before, the gate let another participant start while it was still running. `validate` can report two active operations that it accepted before.
 
 ## 0.4.0 (2026-12-22)
 
