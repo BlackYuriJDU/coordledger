@@ -399,10 +399,11 @@ smoke_test = "pass"
 
 `coordledger` makes no network calls unless claims are pushed (`start --push`, or
 `claim_push = true` in `coordledger.toml`): then it runs `git push` to the claim remote and,
-if the push times out or fails without a clear refusal, `git ls-remote` and possibly `git fetch`
-against it. It never runs a shell; its only external command is `git`, started with a fixed argument
-list. Heartbeats use a read-only `git` call (without system or global Git config, except your
-`safe.directory` entries) that records `HEAD` and checks a heartbeat's commit against the clone's
+if the push times out or fails without a clear refusal, tries `git ls-remote` and possibly
+`git fetch` against it when the push URL is unambiguous. It never starts a shell itself; its only
+external command is `git`, started with an argument list, though Git may start filters or helpers
+from your Git configuration. Heartbeats use a read-only `git` call (without system or global Git
+config, except your `safe.directory` entries) that records `HEAD` and checks a heartbeat's commit against the clone's
 history; outside a Git clone, or without Git, it is skipped, and a clone that Git cannot read fails
 the check. Claim pushes also commit the claim record locally. Path validation ensures
 identifiers cannot traverse outside the ledger root, symlinks inside the ledger root are rejected
