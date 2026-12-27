@@ -154,6 +154,50 @@
         "failed"
       ]
     },
+    "holder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["participant", "host", "boot_id", "pid_namespace", "pid", "start_ticks", "claim_id"],
+      "description": "Written by start: who holds the claim, so a claim whose holder is gone can be found (stale) and cancelled (release-stale). Not part of the reviewed plan.",
+      "properties": {
+        "participant": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "description": "The operation owner"
+        },
+        "host": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "Host name of the machine that ran start, for people; it does not identify the machine"
+        },
+        "boot_id": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+          "description": "Kernel boot id (Linux) when start ran; the process is checked only under the same one"
+        },
+        "pid_namespace": {
+          "type": ["string", "null"],
+          "pattern": "^pid:\\[[0-9]{1,20}\\]$",
+          "description": "Process-id namespace of start, such as pid:[4026531836]; the process is checked only in the same one"
+        },
+        "pid": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Holding process named with --holder-pid or COORDLEDGER_HOLDER_PID; null when none was named"
+        },
+        "start_ticks": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Start of that process in clock ticks since boot, to tell a reused process id apart"
+        },
+        "claim_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$",
+          "description": "Random id of this claim"
+        }
+      }
+    },
     "evidence": {
       "type": "object",
       "additionalProperties": false,

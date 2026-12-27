@@ -975,8 +975,7 @@ def find_pending(
             and not has_conflict
             and _approval_plan_error(my_ack, plan_digest(op)) is None
         )
-        pending.append(
-            {
+        entry = {
                 "id": op_id,
                 "owner": owner,
                 "kind": op.get("kind"),
@@ -986,8 +985,10 @@ def find_pending(
                 "acked": is_approved,
                 "ack": my_ack.get("ack") if my_ack is not None else None,
                 "conflict": conflict_text,
-            }
-        )
+        }
+        if isinstance(op.get("holder"), dict):
+            entry["holder"] = op["holder"]
+        pending.append(entry)
 
     return pending
 
@@ -1017,10 +1018,13 @@ def list_windows(
     that the gate would not let run at the same time because one of the two has ``shared``
     impact and their windows overlap. That is the gate's own rule applied ahead of time to every
     operation whose window still holds (not ``done``, ``cancelled``, ``failed`` or
-    ``postponed``), between different owners; a declared ``conflicts_with`` is not repeated
-    here. ``start`` and ``end`` (UTC epoch seconds) keep only windows that touch that range.
+    ``postponed``), between different owners. ``conflicts`` lists the planned operations that
+    this one names in ``conflicts_with``, or that name it, in either direction and whatever the
+    windows, scopes or owners: the gate refuses each of these pairs while the other one is
+    active. ``unknown_conflicts`` lists the IDs it names that no valid operation in the ledger
+    has. ``start`` and ``end`` (UTC epoch seconds) keep only windows that touch that range.
     Terminal and postponed operations are left out unless ``include_terminal`` is true, and
-    then they never overlap anything. Invalid operation records are skipped and returned in
+    then they never overlap or conflict with anything. Invalid operation records are skipped and returned in
     ``invalid``. Nothing is written: the gate's answer does not change.
     """
     root = Path(ledger_root)
@@ -1047,6 +1051,15 @@ def list_windows(
                 overlaps[op_a["id"]].append(op_b["id"])
                 overlaps[op_b["id"]].append(op_a["id"])
 
+    known_ids = {op["id"] for op, _ in valid}
+    declared = {op["id"]: _extract_conflicts_with(op)[0] for op in planned}
+    conflicts: dict[str, set[str]] = {op["id"]: set() for op in planned}
+    for op_id, names in declared.items():
+        for other_id in names:
+            if other_id in conflicts and other_id != op_id:
+                conflicts[op_id].add(other_id)
+                conflicts[other_id].add(op_id)
+
     windows: list[dict[str, Any]] = []
     for op, win in valid:
         status = op.get("status")
@@ -1071,6 +1084,8 @@ def list_windows(
                 "window_s": op["planned"]["window_s"],
                 "overrunning": overrunning,
                 "overlaps": sorted(overlaps.get(op["id"], [])),
+                "conflicts": sorted(conflicts.get(op["id"], set())),
+                "unknown_conflicts": sorted(declared.get(op["id"], set()) - known_ids),
             }
         )
     windows.sort(key=lambda w: (w["start"], w["end"], w["id"]))

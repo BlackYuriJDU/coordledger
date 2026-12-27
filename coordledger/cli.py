@@ -31,13 +31,16 @@ from coordledger.gate import (
     validate_ledger,
 )
 from coordledger.gitinfo import GitCheckError, head_commit
+from coordledger.holder import DEFAULT_MAX_AGE_S, ENV_HOLDER_PID
 from coordledger.hook import ENV_OPERATION, claude_code, decide
 from coordledger.ops import (
     ENV_PARTICIPANT,
     LedgerOperationError,
     announce_operation,
+    find_stale,
     init_ledger,
     parse_prereq_assignment,
+    release_stale,
     resolve_participant,
     review_ledger,
     set_operation_status,
@@ -393,7 +396,42 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Commit and push the claim to the ledger's claim_remote; a failed push means NO "
         "(always on when the ledger sets claim_push = true)",
     )
+    p_start.add_argument(
+        "--holder-pid",
+        type=int,
+        default=None,
+        help=f"Process that holds the claim, such as the agent (default: ${ENV_HOLDER_PID}, else none)",
+    )
     p_start.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output")
+
+    max_age_help = (
+        "Seconds without a heartbeat or status change after which a claim held on another host, or "
+        f"recorded without holder details, counts as stale (default: {DEFAULT_MAX_AGE_S})"
+    )
+    p_stale = sub.add_parser(
+        "stale",
+        parents=[common],
+        help="List active claims and say whether their holder is gone (reads only)",
+    )
+    p_stale.add_argument("--max-age-s", type=int, default=DEFAULT_MAX_AGE_S, help=max_age_help)
+    p_stale.add_argument(
+        "--all", dest="show_all", action="store_true", help="Also list claims whose holder is there",
+    )
+    p_stale.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output")
+
+    p_rel = sub.add_parser(
+        "release-stale",
+        parents=[common],
+        help="Cancel your active claim whose holder is provably gone, and record why",
+    )
+    p_rel.add_argument("op_id", help="Operation ID")
+    p_rel.add_argument("--by", required=True, help="Who releases the claim (person or agent)")
+    p_rel.add_argument(
+        "--claim-id", default=None, help="Release only while the claim still has this claim id (from stale)",
+    )
+    p_rel.add_argument("--note", default=None, help="Why, in your words (recorded in the evidence)")
+    p_rel.add_argument("--max-age-s", type=int, default=DEFAULT_MAX_AGE_S, help=max_age_help)
+    p_rel.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output")
 
     p_pend = sub.add_parser(
         "pending", parents=[common], help="List operations awaiting a participant's ack"
@@ -570,6 +608,19 @@ def _warn_about_overlaps(ledger: str, rel: str, cfg: Any) -> None:
             "the gate will not run the two at the same time",
             file=sys.stderr,
         )
+    for other_id in by_id.get(op_id, {}).get("conflicts", []):
+        other = by_id[other_id]
+        print(
+            f"warning: declared conflict with {other_id} (owner {other['owner']}, "
+            f"{other['status']}, {other['start']} to {other['end']}); "
+            "the gate will not start one while the other is active",
+            file=sys.stderr,
+        )
+    for other_id in by_id.get(op_id, {}).get("unknown_conflicts", []):
+        print(
+            f"warning: conflicts_with names {other_id}, which is not in the ledger",
+            file=sys.stderr,
+        )
 
 
 def _cmd_ack(args: argparse.Namespace) -> int:
@@ -705,7 +756,7 @@ def _cmd_review(args: argparse.Namespace) -> int:
                 detail = "acked=False, rejected"
             else:
                 detail = f"acked={item['acked']}"
-            print(f"AWAITS {participant}: {item['id']} ({detail})")
+            print(f"AWAITS {participant}: {item['id']} ({detail}){_holder_text(item.get('holder'))}")
         print("records valid" if not bad else f"{bad} invalid record(s)")
     return 1 if bad else 0
 
@@ -747,9 +798,11 @@ def _cmd_gate(args: argparse.Namespace) -> int:
 
 
 def _cmd_start(args: argparse.Namespace) -> int:
+    if args.holder_pid is not None and args.holder_pid < 1:
+        raise LedgerOperationError("--holder-pid must be a positive process id", exit_code=2)
     result = start_operation(
         args.ledger, args.op_id, participant=args.participant, config_path=args.config,
-        push=args.push,
+        push=args.push, holder_pid=args.holder_pid,
     )
     if args.as_json:
         print(json.dumps(result, indent=2))
@@ -762,6 +815,40 @@ def _cmd_start(args: argparse.Namespace) -> int:
         for reason in result["reasons"]:
             print(f"  - {reason}")
     return 0 if result["ok"] else 1
+
+
+def _holder_text(holder: Any) -> str:
+    if not isinstance(holder, dict):
+        return ""
+    return f" holder={holder.get('host')}:{holder.get('pid')} claim={holder.get('claim_id')}"
+
+
+def _cmd_stale(args: argparse.Namespace) -> int:
+    items = find_stale(args.ledger, config_path=args.config, max_age_s=args.max_age_s)
+    if args.as_json:
+        print(json.dumps({"claims": items}, indent=2))
+        return 0
+    shown = [item for item in items if args.show_all or item["verdict"] in ("stale", "unknown")]
+    for item in shown:
+        print(
+            f"{item['verdict'].upper()} {item['id']} owner={item['owner']}"
+            f"{_holder_text(item.get('holder'))}: {item['reason']}"
+        )
+    if not shown:
+        print("no stale or undecided claims" if items else "no active claims")
+    return 0
+
+
+def _cmd_release_stale(args: argparse.Namespace) -> int:
+    result = release_stale(
+        args.ledger, args.op_id, by=args.by, participant=args.participant, claim_id=args.claim_id,
+        note=args.note, config_path=args.config, max_age_s=args.max_age_s,
+    )
+    if args.as_json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(f"released {args.op_id}: {result['reason']} ({', '.join(result['paths'])})")
+    return 0
 
 
 def _cmd_pending(args: argparse.Namespace) -> int:
@@ -790,7 +877,7 @@ def _cmd_pending(args: argparse.Namespace) -> int:
             suffix = _format_pending_suffix(item)
             print(
                 f"{item['id']}: status={item['status']} acked_by_{participant}={item['acked']} "
-                f"planned={item['planned_utc']}{suffix}"
+                f"planned={item['planned_utc']}{suffix}{_holder_text(item.get('holder'))}"
             )
     return 1 if errors else 0
 
@@ -817,6 +904,7 @@ def _cmd_windows(args: argparse.Namespace) -> int:
         payload: dict[str, Any] = {
             "windows": windows,
             "overlapping": sum(1 for w in windows if w["overlaps"]),
+            "conflicting": sum(1 for w in windows if w["conflicts"] or w["unknown_conflicts"]),
         }
         if invalid:
             payload["errors"] = [{"path": rel, "errors": errs} for rel, errs in invalid]
@@ -832,6 +920,9 @@ def _cmd_windows(args: argparse.Namespace) -> int:
             )
             if w["overlaps"]:
                 line += f"  OVERLAPS {', '.join(w['overlaps'])}"
+            named = w["conflicts"] + [f"{other} (unknown)" for other in w["unknown_conflicts"]]
+            if named:
+                line += f"  CONFLICTS {', '.join(named)}"
             print(line)
         if not windows:
             print("no planned windows")
@@ -886,6 +977,8 @@ def main(argv: list[str] | None = None) -> int:
         "validate": _cmd_validate,
         "gate": _cmd_gate,
         "start": _cmd_start,
+        "stale": _cmd_stale,
+        "release-stale": _cmd_release_stale,
         "pending": _cmd_pending,
         "windows": _cmd_windows,
         "hook": _cmd_hook,
@@ -897,7 +990,7 @@ def main(argv: list[str] | None = None) -> int:
         return exc.exit_code
     except ConfigError as exc:
         _emit_cli_error(args, str(exc))
-        return 1 if args.cmd in ("validate", "gate", "review", "start") else 2
+        return 1 if args.cmd in ("validate", "gate", "review", "start", "release-stale") else 2
     except (ValueError, OverflowError) as exc:
         _emit_cli_error(args, str(exc))
         return 2

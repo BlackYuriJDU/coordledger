@@ -8,6 +8,10 @@
 **A shared, fail-closed "may I run this?" checklist for AI agents and people sharing one machine,
 built on JSON files in Git.**
 
+![Terminal recording: coordledger's gate answers NO for agent-a's deploy and lists the three unmet checks](https://raw.githubusercontent.com/javadzareei/coordledger/main/docs/demo/quickstart.gif)
+
+<sub>A real run of the offline quick start on the repository's synthetic example data. To redraw it after a change, run `vhs docs/demo/quickstart.tape` from the repository root ([VHS](https://github.com/charmbracelet/vhs)).</sub>
+
 It helps cooperating agents avoid stepping on each other. It is not access control: anyone who can
 write to the ledger can change what the gate sees.
 
@@ -156,15 +160,18 @@ When agents work from separate clones, turn on `claim_push = true` in the ledger
 `start --push`). `start` then commits the `started` record and pushes it to `claim_remote`
 (default `origin`), on the clone's current branch. The remote is the referee: if another clone
 pushed first, the push is rejected and `start` says NO. Use one push destination and protect the
-ledger branch against force-pushes and deletion. If a push times out after 60 seconds, `start`
-checks the exact destination branch. It returns YES only when the branch still points to the
-exact claim commit and the other gate checks still pass.
+ledger branch against force-pushes and deletion. A push can reach the remote and still fail on
+the client, for example when the connection drops after the server accepted it. So when a push
+times out after 60 seconds, or fails for any reason other than a clear rejection, `start` checks
+the exact destination branch. It returns YES only when the branch still points to the exact
+claim commit and the other gate checks still pass.
 
-An unconfirmed timeout is not a safe retry: `start` says NO, prints the claim SHA and keeps the
+An unconfirmed push is not a safe retry: `start` says NO, prints the claim SHA and keeps the
 local `started` record. Do not run the operation. Inspect that SHA and operation on the push
 destination, cancel any abandoned active claim, and reconcile the local record before retrying.
-If a competing remote commit proves the timed-out push could not fast-forward, `start` rolls back
-the local claim as it does for an ordinary rejection. The rollback removes the claim commit or
+This also happens when the remote cannot be reached at all, because `start` cannot tell that
+apart from a push that landed. If a competing remote commit proves the push could not
+fast-forward, `start` rolls back the local claim as it does for an ordinary rejection. The rollback removes the claim commit or
 nothing: if something else committed in the same clone during the push, `start` leaves history alone
 and prints the claim SHA and how to undo it. The setting is off by default.
 
@@ -192,10 +199,49 @@ Common flags (accepted either before or after the subcommand):
 | `coordledger validate [--json]` | Validate config, schemas, and file/path ownership across the ledger |
 | `coordledger gate <op-id> [--now T] [--synced-at T] [--json]` | Inspect the gate (`0` = YES, `1` = NO) |
 | `coordledger start <op-id> --as PARTICIPANT [--push] [--json]` | Check and claim under the local ledger lock, and with `--push` or `claim_push` also commit and push the claim (`0` = claimed, `1` = refused) |
+| `coordledger stale [--max-age-s S] [--all] [--json]` | Say for each active claim whether its holder is gone; reads only |
+| `coordledger release-stale <op-id> --as OWNER --by WHO [--claim-id ID] [--note TEXT]` | Cancel your own active claim whose holder is provably gone, and record why in `evidence/<id>.json` (`0` = released, `1` = refused) |
 | `coordledger pending [PARTICIPANT] [--json]` | List operations requiring a participant's ack |
-| `coordledger windows [--from T] [--to T] [--include-terminal] [--json]` | List planned windows by start time and mark overlapping windows that the gate would not run together because one is `shared`; reads only |
+| `coordledger windows [--from T] [--to T] [--include-terminal] [--json]` | List planned windows by start time and mark the pairs the gate would not run together: overlapping windows where one is `shared`, and declared conflicts; reads only |
 | `coordledger hook claude-code` | Answer Claude Code's `PreToolUse` hook: refuse guarded commands without a started operation, see [HOOKS.md](https://github.com/javadzareei/coordledger/blob/main/docs/HOOKS.md) |
 | `coordledger hook check --command "..." [--json]` | The same answer for one command (`0` = allowed, `1` = refused) |
+
+### Abandoned claims
+
+> New in 0.6.0. Update **every** participant, and the version your CI installs, before the first `start` with 0.6.0:
+> older versions refuse a ledger with a `holder` field, and their gate says NO to every operation.
+
+`start` writes who holds the claim into the operation: `holder` with the participant, the host
+name, the kernel's boot id and process-id namespace, the holding process with its start in clock
+ticks since boot, and a random `claim_id`. The holding process is the one named with `--holder-pid`
+or `COORDLEDGER_HOLDER_PID`, such as the agent's own process; without one it is `null`, because the
+process that ran `start` is often a shell that ends at once. `pending` and `review` print the holder.
+The field is not part of the reviewed plan, so approvals stay valid and the gate is unchanged.
+
+```console
+$ COORDLEDGER_HOLDER_PID=$AGENT_PID coordledger start agent-a-20300101-db --as agent-a
+$ coordledger stale --ledger "$LEDGER"
+STALE agent-a-20300101-db owner=agent-a holder=box-1:4242 claim=3f2a...: process 4242 on box-1 is gone
+$ coordledger release-stale agent-a-20300101-db --as agent-a --by ops-lead --claim-id 3f2a... --note "agent crashed"
+```
+
+A claim counts as stale only when that is provable. When a holding process was named and `stale`
+runs under the same boot id and pid namespace (a host name does not identify a machine, and a process
+id means something only in its own namespace): the process is gone, or its id now belongs to a process
+that started at another tick. A process that still runs is never stale, however old the claim. In
+every other case, also for records written before this field existed, only age counts: no heartbeat in
+`status/<owner>.json` and no status change for longer than `--max-age-s` (default 21600 seconds), and
+never before the planned window has ended. A claim that is stale by age only says so, because its
+holder may still run. When coordledger cannot decide (no permission to see the process, an unreadable
+start or heartbeat) it says `UNKNOWN` and nothing may be released.
+
+`release-stale` runs under the same lock as `start` and judges the holder again. It refuses unless
+you are the operation's owner (only the owner writes `ops/<owner>/`, so a person or a restarted
+agent releases as that participant), the operation is still active, the `--claim-id` still matches,
+and no evidence exists yet. It sets the operation to `cancelled` and writes `evidence/<id>.json`
+with result `failed`, `recovery_verified: false`, who released it, from which host, the reason and
+the claim id. The operation's real outcome is unknown, so check the resource before you announce
+it again.
 
 ### Exit codes and `--json` errors
 
@@ -216,7 +262,7 @@ Common flags (accepted either before or after the subcommand):
 
 ### Planned windows
 
-`windows` shows every announced and started operation by planned start, so a clash is visible
+New in 0.6.0. `windows` shows every announced and started operation by planned start, so a clash is visible
 before anyone announces, not only at the gate:
 
 ```console
@@ -225,15 +271,17 @@ $ coordledger windows --ledger "$LEDGER"
 2030-01-01T10:30:00Z  2030-01-01T10:40:00Z  own_project  proposed      agent-b  service_restart  agent-b-20300101-web  OVERLAPS agent-a-20300101-db
 ```
 
-`OVERLAPS` uses the gate's own rule: two operations of different owners, one of them `shared`,
-whose windows overlap (a window that starts the second the other ends counts). An operation that
-is still started after its window stays open until now. `done`, `cancelled`, `failed` and
-`postponed` operations are left out, and with `--include-terminal` they are listed but never
-overlap. Operations that name each other in `conflicts_with` are not marked: the gate refuses those
-whenever the other one is active, whatever its window or scope. `--from` and `--to` keep the
-windows that touch that range. `--json` adds each operation's title, window length and whether it
-runs past its window. `announce` prints the same
-overlaps as a warning on `stderr` and still writes the operation. Nothing here changes the gate.
+`OVERLAPS` uses the gate's own rule: two operations of different owners, one of them `shared`, whose
+windows overlap (a window that starts the second the other ends counts). An operation that is still
+started after its window stays open until now. `CONFLICTS` names the planned operations that an
+operation lists in `conflicts_with`, or that list it, in either direction and whatever the windows,
+scopes or owners: the gate refuses each such pair while the other one is active. An ID in
+`conflicts_with` that no operation in the ledger has is shown as `(unknown)`. `done`, `cancelled`,
+`failed` and `postponed` operations are left out, and with `--include-terminal` they are listed but
+never overlap or conflict. `--from` and `--to` keep the windows that touch that range. `--json` adds
+each operation's title, window length and whether it runs past its window. `announce` prints the
+same overlaps and declared conflicts as warnings on `stderr` and still writes the operation. Nothing
+here changes the gate.
 
 `pending` still lists operations when it finds invalid acknowledgments. It prints each
 problem as `FAIL <path>: <reason>`. With `--json`, these problems appear in an `errors`

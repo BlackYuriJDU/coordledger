@@ -3,7 +3,7 @@
 <!-- status:start -->
 ## Current status
 
-Last reviewed: 2026-12-23. This section lists the open issues and pull requests on that date, so you can see what is known, what is being worked on and where help is welcome. The issue tracker is always more current: [open issues](https://github.com/javadzareei/coordledger/issues), [good first issues](https://github.com/javadzareei/coordledger/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22), [help wanted](https://github.com/javadzareei/coordledger/issues?q=is%3Aopen+is%3Aissue+label%3A%22help+wanted%22).
+Last reviewed: 2026-12-24. This section lists the open issues and pull requests on that date, so you can see what is known, what is being worked on and where help is welcome. The issue tracker is always more current: [open issues](https://github.com/javadzareei/coordledger/issues), [good first issues](https://github.com/javadzareei/coordledger/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22), [help wanted](https://github.com/javadzareei/coordledger/issues?q=is%3Aopen+is%3Aissue+label%3A%22help+wanted%22).
 
 ### In progress
 
@@ -24,12 +24,6 @@ Small, self-contained tasks with acceptance criteria, suitable for a first contr
 Larger tasks where outside help is especially welcome.
 
 - [#4](https://github.com/javadzareei/coordledger/issues/4) Document and test the platform guarantees
-
-### Other planned improvements
-
-Accepted ideas and maintenance work that is not scheduled yet.
-
-- [#51](https://github.com/javadzareei/coordledger/issues/51) List announced operation windows and flag overlaps before announcing
 
 <!-- status:end -->
 

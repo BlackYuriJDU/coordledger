@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 from coordledger.check import (
     DEFAULT_KINDS,
@@ -45,9 +45,11 @@ from coordledger.ops import (
     ENV_PARTICIPANT,
     LedgerOperationError,
     announce_operation,
+    find_stale,
     init_ledger,
     make_operation_id,
     now_iso,
+    release_stale,
     resolve_participant,
     review_ledger,
     set_operation_status,
@@ -78,6 +80,7 @@ __all__ = [
     "check_gate",
     "evaluate_gate",
     "find_pending",
+    "find_stale",
     "init_ledger",
     "is_strict_int",
     "load_acks",
@@ -93,6 +96,7 @@ __all__ = [
     "parse_time_arg",
     "parse_timestamp",
     "plan_digest",
+    "release_stale",
     "resolve_participant",
     "review_ledger",
     "set_operation_status",

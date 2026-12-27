@@ -86,6 +86,7 @@ _OPERATION_FIELDS = frozenset(
         "rollback",
         "status",
         "evidence",
+        "holder",
         "created_at",
         "updated_at",
     }
@@ -824,6 +825,11 @@ def validate_operation(obj: Any, config: LedgerConfig | None = None) -> list[str
 
     if "evidence" in obj:
         _validate_embedded_evidence(obj["evidence"], errs)
+
+    if "holder" in obj:
+        from coordledger.holder import validate_holder  # holder imports this module
+
+        validate_holder(obj["holder"], owner, errs)
 
     return errs
 

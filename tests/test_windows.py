@@ -34,6 +34,7 @@ def _announce(
     window_s: int,
     scope: str = "shared",
     status: str = "proposed",
+    conflicts_with: str | None = None,
 ) -> tuple[str, str]:
     rc, out, err = _run(
         [
@@ -41,6 +42,7 @@ def _announce(
             "--kind", "service_restart", "--title", f"Restart {slug}", "--impact-scope", scope,
             "--utc", utc, "--window-s", str(window_s), "--rollback", "start the old version",
             "--status", status,
+            *(["--conflicts-with", conflicts_with] if conflicts_with else []),
         ],
         capsys,
     )
@@ -90,6 +92,8 @@ def test_lists_windows_by_start_and_marks_shared_overlap(
         "window_s": 3600,
         "overrunning": False,
         "overlaps": [late],
+        "conflicts": [],
+        "unknown_conflicts": [],
     }
 
     rc, out, _ = _run(["windows", "--ledger", str(ledger)], capsys)
@@ -221,7 +225,7 @@ def test_empty_ledger(ledger: Path, capsys: pytest.CaptureFixture[str]) -> None:
     rc, out, _ = _run(["windows", "--ledger", str(ledger)], capsys)
     assert rc == 0
     assert out.strip() == "no planned windows"
-    assert _windows_json(ledger, capsys) == {"windows": [], "overlapping": 0}
+    assert _windows_json(ledger, capsys) == {"windows": [], "overlapping": 0, "conflicting": 0}
 
 
 def test_windows_reads_only_and_leaves_the_gate_alone(
@@ -287,3 +291,123 @@ def test_announce_says_when_an_invalid_record_was_not_compared(
     (ledger / "ops" / "agent-b" / "agent-b-20300101-broken.json").write_text("{", encoding="utf-8")
     _, err = _announce(ledger, capsys, "agent-a", "first", "2030-01-01T10:00:00Z", 600)
     assert err == "warning: 1 invalid operation record was not compared; run validate\n"
+
+
+def _conflicts(payload: dict) -> dict[str, list[str]]:
+    return {w["id"]: w["conflicts"] for w in payload["windows"]}
+
+
+def test_declared_conflict_is_shown_in_both_directions(
+    ledger: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, _ = _announce(ledger, capsys, "agent-a", "first", "2030-01-01T10:00:00Z", 600, "own_project")
+    # Far apart and both own_project: the windows never overlap, the gate still refuses the pair.
+    second, err = _announce(
+        ledger, capsys, "agent-b", "second", "2030-01-02T10:00:00Z", 600, "own_project",
+        conflicts_with=first,
+    )
+    third, _ = _announce(ledger, capsys, "agent-c", "third", "2030-01-03T10:00:00Z", 600, "own_project")
+    payload = _windows_json(ledger, capsys)
+    assert _conflicts(payload) == {first: [second], second: [first], third: []}
+    assert _overlaps(payload) == {first: [], second: [], third: []}
+    assert payload["conflicting"] == 2
+    assert payload["overlapping"] == 0
+    assert err.startswith(f"warning: declared conflict with {first} (owner agent-a, proposed,")
+
+    rc, out, _ = _run(["windows", "--ledger", str(ledger)], capsys)
+    assert rc == 0
+    lines = out.splitlines()
+    assert lines[0].endswith(f"CONFLICTS {second}")
+    assert lines[1].endswith(f"CONFLICTS {first}")
+    assert "CONFLICTS" not in lines[2]
+
+
+def test_declared_conflict_with_one_owner_counts(
+    ledger: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, _ = _announce(ledger, capsys, "agent-a", "first", "2030-01-01T10:00:00Z", 600, "own_project")
+    second, err = _announce(
+        ledger, capsys, "agent-a", "second", "2030-01-01T12:00:00Z", 600, "own_project",
+        conflicts_with=first,
+    )
+    assert _conflicts(_windows_json(ledger, capsys)) == {first: [second], second: [first]}
+    assert f"declared conflict with {first}" in err
+
+
+def test_announcing_an_operation_that_others_name_warns(
+    ledger: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    named = "agent-b-20300101-later"
+    first, _ = _announce(
+        ledger, capsys, "agent-a", "first", "2030-01-01T10:00:00Z", 600, "own_project",
+        conflicts_with=named,
+    )
+    later, err = _announce(ledger, capsys, "agent-b", "later", "2030-01-01T14:00:00Z", 600, "own_project")
+    assert later == named
+    assert err.startswith(f"warning: declared conflict with {first} (owner agent-a,")
+
+
+def test_finished_or_postponed_partner_is_not_a_conflict_and_not_unknown(
+    ledger: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    done, _ = _announce(ledger, capsys, "agent-b", "done", "2030-01-01T08:00:00Z", 600, "own_project")
+    _set_status(ledger, done, "done")
+    later, _ = _announce(ledger, capsys, "agent-c", "later", "2030-01-01T09:00:00Z", 600, "own_project",
+                         status="postponed")
+    live, err = _announce(
+        ledger, capsys, "agent-a", "live", "2030-01-01T10:00:00Z", 600, "own_project",
+        conflicts_with=f"{done},{later}",
+    )
+    assert err == ""
+    payload = _windows_json(ledger, capsys)
+    assert payload["windows"][0]["conflicts"] == []
+    assert payload["windows"][0]["unknown_conflicts"] == []
+    everything = _windows_json(ledger, capsys, "--include-terminal")
+    assert all(w["conflicts"] == [] for w in everything["windows"])
+
+
+def test_unknown_declared_id_is_named(ledger: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    ghost = "agent-c-20300101-ghost"
+    live, err = _announce(
+        ledger, capsys, "agent-a", "live", "2030-01-01T10:00:00Z", 600, "own_project",
+        conflicts_with=ghost,
+    )
+    assert err == f"warning: conflicts_with names {ghost}, which is not in the ledger\n"
+    payload = _windows_json(ledger, capsys)
+    assert payload["windows"][0]["unknown_conflicts"] == [ghost]
+    assert payload["windows"][0]["conflicts"] == []
+    assert payload["conflicting"] == 1
+    rc, out, _ = _run(["windows", "--ledger", str(ledger)], capsys)
+    assert out.rstrip().endswith(f"CONFLICTS {ghost} (unknown)")
+
+
+def test_overlap_and_declared_conflict_are_both_shown(
+    ledger: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, _ = _announce(ledger, capsys, "agent-a", "first", "2030-01-01T10:00:00Z", 3600)
+    second, err = _announce(
+        ledger, capsys, "agent-b", "second", "2030-01-01T10:30:00Z", 600, conflicts_with=first
+    )
+    payload = _windows_json(ledger, capsys)
+    assert _overlaps(payload) == {first: [second], second: [first]}
+    assert _conflicts(payload) == {first: [second], second: [first]}
+    assert "the window overlaps" in err and "declared conflict with" in err
+
+
+def test_the_gate_refuses_the_declared_pair_that_windows_shows(
+    ledger: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, _ = _announce(ledger, capsys, "agent-a", "first", "2030-01-01T10:00:00Z", 600, "own_project")
+    _set_status(ledger, first, "started")
+    second, _ = _announce(
+        ledger, capsys, "agent-b", "second", "2030-01-02T10:00:00Z", 600, "own_project",
+        conflicts_with=first,
+    )
+    assert _conflicts(_windows_json(ledger, capsys))[second] == [first]
+    rc, out, _ = _run(
+        ["gate", second, "--ledger", str(ledger), "--as", "agent-b",
+         "--now", "2030-01-02T10:00:00Z", "--json"],
+        capsys,
+    )
+    assert rc == 1
+    assert json.loads(out)["checks"]["no_active_conflict_op"] is False

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.6.0 (2026-12-24)
+
+You can now see planned windows and clashes before anybody announces, and find and cancel a claim whose holder is gone. **Update every participant and the version your CI installs before the first `start` with 0.6.0:** it writes a new field, `holder`, into the operation, and 0.5.0 and older refuse such a ledger. They stop with `unexpected field(s): holder`, `validate` ends with exit code 1 and the gate says NO to every operation until they are updated. Their hook then also refuses the guarded commands of an operation that is already running, so update while nothing runs. The field stays in the record after `done`, so a ledger that 0.6.0 has started an operation in cannot go back to 0.5.0. Approvals, exit codes and the gate's rules stay the same.
+
+- `coordledger windows` lists the planned windows by start time and marks what the gate would not run together: windows of different owners that overlap when one of the two operations is shared, and operations of which one names the other in `conflicts_with`. It reads only, and has `--from`, `--to`, `--include-terminal` and `--json`.
+- `announce` warns on `stderr` about the same overlaps and conflicts, and about a `conflicts_with` ID that is not in the ledger. It still writes the operation.
+- `start` records who holds the claim: the participant, the host name and boot ID of the machine and, if you name it with `--holder-pid` or `COORDLEDGER_HOLDER_PID`, the process that does the work. `pending` and `review` print it. The record goes into Git with the ledger, so everybody who can read the ledger sees the host name.
+- `coordledger stale` says for each active claim whether its holder is gone, and `release-stale` lets the owner cancel such a claim and writes who did it and why into `evidence/`. A claim whose named process still runs on the same machine, and in the same container, is never stale. In every other case only age counts: six hours without a sign of life, and never before the planned window has ended. Such a holder may still run on another machine or in another container, so look there before you release its claim. See [Abandoned claims](https://github.com/javadzareei/coordledger#abandoned-claims).
+- The README shows a recording of the quick start.
+
 ## 0.5.0 (2026-12-23)
 
 Claude Code can now ask the gate by itself before a risky command, and an operation that runs longer than planned keeps blocking. Before you upgrade, close operations that have ended: a record that somebody forgot to close now blocks the others' overlapping work if either of the two operations is shared. Before you add the first `[[guard]]` to a ledger, update every participant, because 0.4.0 and older stop with `unknown configuration key(s): guard`.

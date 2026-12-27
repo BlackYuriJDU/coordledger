@@ -12,6 +12,7 @@ import datetime as dt
 import json
 import os
 import re
+import socket
 import stat
 import threading
 import tomllib
@@ -27,7 +28,7 @@ try:
 except ImportError:  # pragma: no cover - non-POSIX fallback
     fcntl = None  # type: ignore[assignment]
 
-from coordledger import gitclaim
+from coordledger import gitclaim, holder
 from coordledger.check import (
     ACTIVE_STATUSES,
     DEFAULT_KINDS,
@@ -52,7 +53,15 @@ from coordledger.check import (
     validate_heartbeat,
     validate_operation,
 )
-from coordledger.gate import check_gate, find_pending, load_operation, validate_ledger
+from coordledger.gate import (
+    _check_ledger_path,
+    _validate_ops,
+    check_gate,
+    find_pending,
+    load_operation,
+    load_sync_from_heartbeat,
+    validate_ledger,
+)
 
 ENV_PARTICIPANT = "COORDLEDGER_AS"
 _TOML_BARE_KEY_RE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
@@ -935,8 +944,13 @@ def start_operation(
     participant: str | None = None,
     config_path: str | Path | None = None,
     push: bool = False,
+    holder_pid: int | None = None,
 ) -> dict[str, Any]:
     """Check and claim a ready operation under the local ledger writer lock.
+
+    The ``started`` record names its holder: participant, host name, boot id and pid namespace, the
+    holding process (``holder_pid``, else ``COORDLEDGER_HOLDER_PID``, else none) with its start in
+    clock ticks, and a random claim id, so ``coordledger stale`` can later tell whether it is gone.
 
     When the ledger sets ``claim_push = true`` (or ``push`` is passed), the ``started`` record is
     also committed and pushed to ``claim_remote``. An unverified timeout returns NO and retains
@@ -967,7 +981,15 @@ def start_operation(
             original = (root / rel).read_bytes()
             op["status"] = "started"
             op["updated_at"] = now_iso()
+            try:
+                op["holder"] = holder.make_holder(actor, holder.holder_pid(holder_pid))
+            except ValueError as exc:
+                raise LedgerOperationError(str(exc), exit_code=2) from exc
+            errs = validate_operation(op, config=config)
+            if errs:
+                raise LedgerOperationError(f"claimed operation is invalid: {'; '.join(errs)}", exit_code=2)
             result["path"] = _write_json_atomic(root, rel, op)
+            result["holder"] = op["holder"]
             if target is not None:
                 pushed = gitclaim.commit_and_push(target, root / rel, f"coordledger: start {op_id}")
                 problem = pushed.problem
@@ -1004,6 +1026,167 @@ def start_operation(
                     result.pop("path", None)
                     _refuse_claim(result, problem)
         return result
+
+
+def _heartbeat_time(root: Path, participant: str, config: LedgerConfig) -> tuple[float | None, str | None]:
+    """Return ``(fetched_at, problem)`` from the owner's heartbeat; a missing file is ``(None, None)``."""
+    sync = load_sync_from_heartbeat(root, participant, config)
+    if sync.get("ok"):
+        return sync["fetched_at"], None
+    reason = str(sync.get("reason", "unreadable"))
+    if reason.startswith("heartbeat missing"):
+        return None, None
+    return None, reason
+
+
+def _assess_operation(
+    root: Path, op: dict[str, Any], config: LedgerConfig, *, now: float, max_age_s: int,
+    probe: holder.Probe, start_ticks: holder.StartTicks, identity: holder.Identity | None,
+) -> dict[str, Any]:
+    at, problem = _heartbeat_time(root, op["owner"], config)
+    verdict = holder.assess(
+        op, heartbeat_at=at, heartbeat_problem=problem, now=now, max_age_s=max_age_s,
+        probe=probe, start_ticks=start_ticks, identity=identity,
+    )
+    entry = {"id": op["id"], "owner": op["owner"], "status": op.get("status"), **verdict}
+    if isinstance(op.get("holder"), dict):
+        entry["holder"] = op["holder"]
+    return entry
+
+
+def find_stale(
+    ledger_root: str | Path,
+    *,
+    config: LedgerConfig | None = None,
+    config_path: str | Path | None = None,
+    now: float | None = None,
+    max_age_s: int = holder.DEFAULT_MAX_AGE_S,
+    probe: holder.Probe = holder.probe_process,
+    start_ticks: holder.StartTicks = holder.process_start_ticks,
+    identity: holder.Identity | None = None,
+) -> list[dict[str, Any]]:
+    """Judge the holder of every active (``started`` or ``in_progress``) operation. Reads only.
+
+    Each entry has ``verdict`` ``live``, ``recent``, ``stale`` or ``unknown`` and a ``reason``.
+    Invalid operation records are left out; ``coordledger validate`` reports them.
+    """
+    if max_age_s < 0:
+        raise LedgerOperationError("max age must be a non-negative number of seconds", exit_code=2)
+    root = Path(ledger_root)
+    cfg = config if config is not None else load_config(root, config_path=config_path)
+    when = dt.datetime.now(dt.UTC).timestamp() if now is None else now
+    entries, results = _validate_ops(root, cfg)
+    invalid = {path for path, errors in results if errors}
+    found = []
+    for dir_owner, stem, op in entries:
+        if f"ops/{dir_owner}/{stem}.json" in invalid or op.get("status") not in ACTIVE_STATUSES:
+            continue
+        found.append(_assess_operation(
+            root, op, cfg, now=when, max_age_s=max_age_s, probe=probe, start_ticks=start_ticks,
+            identity=identity,
+        ))
+    return sorted(found, key=lambda item: item["id"])
+
+
+def release_stale(
+    ledger_root: str | Path,
+    op_id: str,
+    *,
+    by: str,
+    participant: str | None = None,
+    claim_id: str | None = None,
+    note: str | None = None,
+    config_path: str | Path | None = None,
+    now: float | None = None,
+    max_age_s: int = holder.DEFAULT_MAX_AGE_S,
+    probe: holder.Probe = holder.probe_process,
+    start_ticks: holder.StartTicks = holder.process_start_ticks,
+    identity: holder.Identity | None = None,
+) -> dict[str, Any]:
+    """Cancel an active operation whose holder is provably gone, and record why in its evidence.
+
+    Runs under the same lock as ``start``. Refuses (``LedgerOperationError``) unless the acting
+    participant owns the operation, it is still active, ``claim_id`` (when given) still matches,
+    no evidence exists yet, and the holder is judged ``stale`` again at this moment. The operation
+    becomes ``cancelled`` and ``evidence/<id>.json`` records result ``failed`` with
+    ``recovery_verified: false``, who released it and the reason.
+    """
+    if not isinstance(by, str) or not by.strip() or len(by) > 200:
+        raise LedgerOperationError("--by must name who releases the claim", exit_code=2)
+    if max_age_s < 0:
+        raise LedgerOperationError("max age must be a non-negative number of seconds", exit_code=2)
+    if not isinstance(op_id, str) or not valid_operation_id(op_id):
+        raise LedgerOperationError(f"invalid operation id {op_id!r}", exit_code=2)
+    root = Path(ledger_root)
+    with _lock_ledger(root, require_process_lock=True):
+        cfg = load_config(root, config_path=config_path)
+        actor = resolve_participant(cfg, participant)
+        op, error = load_operation(root, op_id, cfg)
+        if error is not None:
+            raise LedgerOperationError(error, exit_code=1)
+        if op is None:
+            raise LedgerOperationError(f"no operation {op_id}", exit_code=1)
+        if op.get("owner") != actor:
+            raise LedgerOperationError(
+                f"{actor} does not own {op_id}; only its owner {op.get('owner')} writes it "
+                "(run release-stale as that participant)",
+                exit_code=1,
+            )
+        if op.get("status") not in ACTIVE_STATUSES:
+            raise LedgerOperationError(f"{op_id} is {op.get('status')}, not an active claim", exit_code=1)
+        recorded = op.get("holder") if isinstance(op.get("holder"), dict) else {}
+        if claim_id is not None and recorded.get("claim_id") != claim_id:
+            raise LedgerOperationError(
+                f"{op_id} has another claim now (claim id {recorded.get('claim_id')}); look again",
+                exit_code=1,
+            )
+        evidence_file = root / "evidence" / f"{op_id}.json"
+        path_err = _check_ledger_path(root, evidence_file)
+        if path_err is not None:
+            raise LedgerOperationError(path_err, exit_code=1)
+        if evidence_file.exists():
+            raise LedgerOperationError(f"evidence/{op_id}.json already exists; nothing released", exit_code=1)
+        when = dt.datetime.now(dt.UTC).timestamp() if now is None else now
+        verdict = _assess_operation(
+            root, op, cfg, now=when, max_age_s=max_age_s, probe=probe, start_ticks=start_ticks,
+            identity=identity,
+        )
+        if verdict["verdict"] != holder.STALE:
+            raise LedgerOperationError(
+                f"not released: holder is {verdict['verdict']} ({verdict['reason']})", exit_code=1,
+            )
+
+        at = now_iso()
+        cancelled = dict(op)
+        cancelled["status"] = "cancelled"
+        cancelled["updated_at"] = at
+        errs = validate_operation(cancelled, config=cfg)
+        if errs:
+            raise LedgerOperationError(f"cancelled operation is invalid: {'; '.join(errs)}")
+        notes = (
+            f"stale claim released by {by.strip()} as {actor} from {socket.gethostname()}: "
+            f"{verdict['reason']}; claim id {recorded.get('claim_id', 'none')}; outcome of the "
+            "operation unknown"
+        )
+        if note:
+            notes += f"; note: {note}"
+        evidence = {
+            "schema_version": SCHEMA_VERSION,
+            "operation_id": op_id,
+            "at": at,
+            "result": "failed",
+            "recovery_verified": False,
+            "notes": notes,
+        }
+        errs = validate_evidence(evidence)
+        if errs:
+            raise LedgerOperationError(f"invalid evidence record: {'; '.join(errs)}")
+        op_path = _write_json_atomic(root, f"ops/{actor}/{op_id}.json", cancelled)
+        evidence_path = _write_json_atomic(root, f"evidence/{op_id}.json", evidence)
+        return {
+            "id": op_id, "released": True, "reason": verdict["reason"],
+            "paths": [op_path, evidence_path], "notes": notes,
+        }
 
 
 def _refuse_claim(result: dict[str, Any], problem: str) -> None:
