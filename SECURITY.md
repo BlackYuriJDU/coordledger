@@ -9,9 +9,9 @@ directly with a fixed argument list. By default it also makes no network request
 - **Network access happens only with claim pushes**, that is `coordledger start --push`, or any
   `start` when the ledger sets `claim_push = true` (`coordledger init --claim-push`). The claim is
   committed locally and sent with `git push` to the ledger's `claim_remote` (default `origin`). If
-  that push times out, `coordledger` runs `git ls-remote` against the same push URL to find out
-  whether the claim arrived, and `git fetch` from that URL if the branch tip it reports is a commit
-  the clone does not have.
+  that push times out, or fails without a clear refusal from the remote, `coordledger` runs
+  `git ls-remote` against the same push URL to find out whether the claim arrived, and `git fetch`
+  from that URL if the branch tip it reports is a commit the clone does not have.
 - **Local `git` calls**: heartbeats run `git rev-parse` and `git merge-base` to record `HEAD` and
   check a heartbeat's commit against the clone's history, and claim pushes also run `git add`,
   `git commit` and `git reset` on the claim record, `git update-ref` to drop a claim commit the
